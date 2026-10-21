@@ -1,0 +1,58 @@
+PASS W01 native login configuration
+PASS W02 module admin route denies anonymous access
+PASS W03 real native administrator login
+PASS W04 authenticated module schema installation
+PASS W05 module options through actual middleware
+PASS W06 operations route and no-store header
+PASS W07 delivery route denies anonymous access
+PASS W08 credential route denies anonymous access
+PASS W09 native module discovery
+PASS W10 existing isolated HTTP fixture server
+PASS W11 installer supplied a native second-level product group
+PASS W12 synthetic catalog imported through REAL HTTP and native ProductModel
+PASS W13 imported product initially hidden and auto-setup disabled
+PASS W14 repeated HTTP import returns same product
+PASS W15 existing isolated customer
+PASS W16 native customer password login
+PASS W17 customer token cannot use administrator module routes
+PASS W18 disabled delivery returns service unavailable
+PASS W19 hidden fixture product rejected by native cart
+PASS W20 native product configuration embeds module catalog
+LOCAL_FIXTURE product_id=6 client_id=2 server_id=6
+Installed-web tests passed: 20
+PASS W01 native login configuration
+PASS W02 module admin route denies anonymous access
+PASS W03 real native administrator login
+PASS W04 authenticated module schema installation
+PASS W05 module options through actual middleware
+PASS W06 operations route and no-store header
+PASS W07 delivery route denies anonymous access
+PASS W08 credential route denies anonymous access
+PASS W09 native module discovery
+PASS W10 existing isolated HTTP fixture server
+PASS W11 installer supplied a native second-level product group
+PASS W12 synthetic catalog imported through REAL HTTP and native ProductModel
+PASS W13 imported product initially hidden and auto-setup disabled
+PASS W14 repeated HTTP import returns same product
+PASS W15 existing isolated customer
+PASS W16 native customer password login
+PASS W17 customer token cannot use administrator module routes
+PASS W18 customer cannot read another customer host delivery
+PASS W19 hidden fixture product rejected by native cart
+PASS W20 native product configuration embeds module catalog
+PASS W21 clear only this fixture customer cart
+PASS W22 real cart rejects unsupported two-instance purchase
+PASS W23 native HTTP cart accepts supported fixture quote
+PASS W24 native HTTP settlement creates exact 60-day unpaid order
+PASS W25 real AppInit hooks persist pre-payment snapshot
+PASS W26 owner sees waiting-payment without credentials
+PASS W27 actual before_order_pay hook blocks disabled procurement
+PASS W28 blocked payment leaves sufficient fixture balance and order unchanged
+PASS W29 no procurement operation or delivery created
+PASS W30 different authenticated customer denied on actual IPIPD host
+PASS W31 different authenticated customer cannot reveal credentials
+LOCAL_UNPAID order_id=18 host_id=18
+PASS W32 fixture publication and synthetic balance restored
+LOCAL_FIXTURE product_id=6 client_id=2 server_id=6
+Installed-web tests passed: 32
+Local admin: http://127.0.0.1:18731/gkctlrjs/index.htm (procurement disabled)

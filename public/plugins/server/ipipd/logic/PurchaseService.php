@@ -1,0 +1,499 @@
+<?php
+namespace server\ipipd\logic;
+
+use think\facade\Db;
+use server\ipipd\lib\CatalogRules;
+use server\ipipd\lib\CredentialVault;
+use server\ipipd\lib\PurchaseApi;
+use server\ipipd\lib\PurchaseGateway;
+
+/** Durable new-purchase workflow. Never called from a customer-provided payment result. */
+class PurchaseService
+{
+    // Operator-confirmed upstream semantics: auto-renew is unavailable/default off.
+    // Freeze the policy only in NEW server-side purchase snapshots; never rewrite old orders.
+    const FIELD_POLICY='ipipd-purchase-manual-defaults-20260921';
+    private $gatewayFactory,$vault,$clock;
+    public function __construct(callable $gatewayFactory,CredentialVault $vault,callable $clock=null)
+    {
+        $this->gatewayFactory=$gatewayFactory; $this->vault=$vault; $this->clock=$clock ?: function () { return time(); };
+    }
+    private function now() { return (int)call_user_func($this->clock); }
+    private function table($name) { return Db::name('module_ipipd_'.$name); }
+    private function snapshot($id)
+    {
+        $row=$this->table('snapshot')->where('host_id',$id)->find();
+        if (!$row) { throw new \DomainException('缺少付款前采购快照，禁止自动采购'); }
+        $row['data']=json_decode($row['payload'],true);
+        if (!is_array($row['data'])) { throw new \DomainException('采购快照无效'); }
+        return $row;
+    }
+    /** Must run during trusted order creation, BEFORE payment, never reconstruct after payment. */
+    public function capture($hostId,$currency)
+    {
+        if (!is_string($currency) || !preg_match('/^[A-Z]{3}$/D',$currency)) { throw new \DomainException('网站币种未明确'); }
+        return Db::transaction(function () use ($hostId,$currency) {
+            $host=Db::name('host')->where('id',$hostId)->lock(true)->find();
+            if (!$host || $host['status']!=='Unpaid' || (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0) { throw new \DomainException('只接受未付款的独立正式产品'); }
+            $existing=$this->table('snapshot')->where('host_id',$hostId)->find();
+            if ($existing) { return; } // Never replace an immutable quote with current product settings.
+            $order=Db::name('order')->where('id',$host['order_id'])->lock(true)->find();
+            if (!$order || $order['status']!=='Unpaid' || (int)$order['client_id']!==(int)$host['client_id'] || (int)$host['client_id']<=0) { throw new \DomainException('订单状态或归属不匹配'); }
+            $mapping=$this->table('product')->where('product_id',$host['product_id'])->find();
+            $product=Db::name('product')->where('id',$host['product_id'])->find();
+            if (!$mapping || !$product || $product['type']!=='server' || (int)$product['rel_id']!==(int)$mapping['server_id'] ||
+                (int)$host['server_id']!==(int)$mapping['server_id'] || (int)$product['auto_setup']!==0 ||
+                (int)$product['natural_month_prepaid']!==0 || $host['billing_cycle']!=='recurring_prepayment') { throw new \DomainException('商品接口或计费设置不满足独立采购条件'); }
+            $seconds=(int)$host['billing_cycle_time'];
+            if (!in_array($seconds,[2592000,5184000,7776000],true)) { throw new \DomainException('仅支持精确 30/60/90 天'); }
+            $days=(int)($seconds/86400); $pricing=ProductPricing::quoteMapped($product,$mapping,$days);
+            if ($pricing['price']!==$host['first_payment_amount']) { throw new \DomainException('首版不接管优惠、零元或被改价的采购'); }
+            $resource=json_decode($mapping['resource'],true);
+            if (!is_array($resource)) { throw new \DomainException('资源映射无效'); }
+            $normalized=CatalogRules::rows((int)$mapping['server_id'],['cityCode'=>$resource['cityCode'],'ispType'=>$resource['ispType'],
+                'tag'=>$resource['tag'],'businessType'=>$resource['businessType']],[array_merge($resource,['availableCount'=>1])]);
+            $server=Db::name('server')->where('id',$mapping['server_id'])->lock(true)->find();
+            $source=$this->table('source')->where('server_id',$mapping['server_id'])->find();
+            if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
+                hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$source['fingerprint']) { throw new \DomainException('上游身份或启用状态已变化'); }
+            $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$pricing['price'],
+                'field_policy'=>self::FIELD_POLICY];
+            $this->table('snapshot')->insert(['host_id'=>$hostId,'order_id'=>$host['order_id'],'product_id'=>$host['product_id'],
+                'client_id'=>$host['client_id'],'server_id'=>$mapping['server_id'],'fingerprint'=>$source['fingerprint'],
+                'payload'=>json_encode($data),'create_time'=>$this->now()]);
+        });
+    }
+    /** Revalidate durable platform authority, not browser fields or just a hook payload. */
+    private function authority(array $s,$beforePayment=false)
+    {
+        $order=Db::name('order')->where('id',$s['order_id'])->lock(true)->find();
+        $host=Db::name('host')->where('id',$s['host_id'])->lock(true)->find();
+        $product=Db::name('product')->where('id',$s['product_id'])->find();
+        if (!$product || $product['type']!=='server' || (int)$product['rel_id']!==(int)$s['server_id'] ||
+            (int)$product['auto_setup']!==0 || (int)$product['natural_month_prepaid']!==0) { throw new \DomainException('商品已改用其他开通或计费流程'); }
+        if (!$order || !$host || $order['status']!==($beforePayment ? 'Unpaid' : 'Paid') || (!$beforePayment && $order['amount_unpaid']!=='0.00') ||
+            $order['refund_amount']!=='0.00' || (int)$order['is_refund']!==0 || (int)$order['is_recycle']!==0 ||
+            (int)$order['client_id']!==(int)$s['client_id'] || (int)$host['client_id']!==(int)$s['client_id'] ||
+            (int)$host['order_id']!==(int)$s['order_id'] || (int)$host['product_id']!==(int)$s['product_id'] ||
+            (int)$host['server_id']!==(int)$s['server_id'] || (int)$host['is_delete']!==0 ||
+            (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0 ||
+            $host['billing_cycle']!=='recurring_prepayment' || (int)$host['billing_cycle_time']!==$s['data']['days']*86400 ||
+            $host['first_payment_amount']!==$s['data']['unit_price']) { throw new \DomainException('订单付款、退款、计费或产品归属需人工核实'); }
+        // Native after_order_create hooks can change ONLY the bill total. A correct host item
+        // alone is not sufficient proof of the amount charged. Initial rollout excludes
+        // discount/credit-adjustment line items; platform balance payment uses order.credit.
+        $allItems=Db::name('order_item')->where('order_id',$s['order_id'])->lock(true)->select()->toArray();
+        $total='0.00'; $items=[];
+        foreach ($allItems as $billItem) {
+            if (!is_string($billItem['amount']) || !preg_match('/^[0-9]+\.[0-9]{2}$/D',$billItem['amount'])) {
+                throw new \DomainException('首版不接管负数优惠子项或异常金额');
+            }
+            $total=bcadd($total,$billItem['amount'],2);
+            if ((int)$billItem['host_id']===(int)$s['host_id'] && $billItem['type']==='host') { $items[]=$billItem; }
+        }
+        if (bccomp($total,$order['amount'],2)!==0) { throw new \DomainException('订单总额与子项不一致，禁止采购'); }
+        if (count($items)!==1 || (int)$items[0]['rel_id']!==(int)$s['host_id'] || (int)$items[0]['client_id']!==(int)$s['client_id'] ||
+            (int)$items[0]['product_id']!==(int)$s['product_id'] || $items[0]['amount']!==$s['data']['unit_price']) { throw new \DomainException('付款子项缺失、重复或金额不匹配'); }
+        return [$host,$items[0]];
+    }
+    /** Called by the native payment entry BEFORE credit deduction or gateway creation. */
+    public function beforePayment($orderId)
+    {
+        return Db::transaction(function () use ($orderId) {
+            $order=Db::name('order')->where('id',$orderId)->lock(true)->find();
+            if (!$order || $order['status']!=='Unpaid' || bccomp($order['amount'],'0.00',2)<=0 ||
+                bccomp(bcadd($order['credit'],$order['amount_unpaid'],2),$order['amount'],2)!==0 ||
+                bccomp($order['credit'],'0.00',2)<0 || bccomp($order['amount_unpaid'],'0.00',2)<0) {
+                throw new \DomainException('订单待付金额或余额分配异常');
+            }
+            $ids=Db::name('host')->alias('h')->join('server s','s.id=h.server_id')->where('h.order_id',$orderId)->where('s.module','ipipd')->column('h.id');
+            $ids=array_unique(array_merge($ids,$this->table('snapshot')->where('order_id',$orderId)->column('host_id')));
+            if (!$ids) { throw new \DomainException('缺少 IPIPD 产品'); }
+            foreach ($ids as $id) {
+                $snapshot=$this->snapshot($id); list($host)=$this->authority($snapshot,true);
+                if ($host['status']!=='Unpaid' || $this->table('operation')->where('host_id',$id)->find()) {
+                    throw new \DomainException('产品已进入其他履约流程');
+                }
+                // Validate enabled source and its immutable identity without making an API call.
+                $server=Db::name('server')->where('id',$snapshot['server_id'])->lock(true)->find();
+                if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
+                    hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$snapshot['fingerprint']) {
+                    throw new \DomainException('上游接口身份或启用状态已变化');
+                }
+            }
+            return count($ids);
+        });
+    }
+    public function paid($orderId)
+    {
+        $ids=$this->table('snapshot')->where('order_id',$orderId)->column('host_id');
+        foreach ($ids as $id) {
+            Db::transaction(function () use ($id) {
+                $s=$this->snapshot($id); list($host,$item)=$this->authority($s);
+                $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+                if ($op) {
+                    if ((int)$op['item_id']!==(int)$item['id']) { throw new \DomainException('采购已关联其他付款子项'); }
+                    if ($op['state']==='delivered') {
+                        $d=$this->table('delivery')->where('host_id',$id)->find();
+                        // Core replay also changes Suspended to Pending BEFORE order_paid.
+                        // Pending alone therefore cannot prove it is safe to restore Active.
+                        if ($d && $host['status']==='Pending') {
+                            $this->table('operation')->where('host_id',$id)->update(['last_code'=>'NATIVE_REPLAY_REVIEW','updated_at'=>$this->now()]);
+                        }
+                    }
+                    return;
+                }
+                if (!in_array($host['status'],['Unpaid','Pending'],true)) { throw new \DomainException('产品已被其他流程处理'); }
+                $this->table('operation')->insert(['host_id'=>$id,'item_id'=>$item['id'],'external_no'=>'I2C'.bin2hex(random_bytes(16)),
+                    'state'=>'ready','next_at'=>$this->now(),'created_at'=>$this->now(),'updated_at'=>$this->now()]);
+                Db::name('host')->where('id',$id)->update(['status'=>'Pending','active_time'=>0,'due_time'=>0]);
+            });
+        }
+        return count($ids);
+    }
+
+    /**
+     * Prepare a new purchase attempt only after the previous upstream order was
+     * authoritatively marked failed. Unknown, processing, or manual-review
+     * results must be pulled/reconciled first; they are never retried here.
+     */
+    public function retryFailed($id,$actor='native_create')
+    {
+        if (!is_string($actor) || !preg_match('/^[a-zA-Z0-9:_-]{1,96}$/D',$actor)) {
+            throw new \DomainException('无效操作者');
+        }
+        $s=$this->snapshot($id);
+        return Db::transaction(function () use ($id,$s,$actor) {
+            list($host,$item)=$this->authority($s);
+            $server=Db::name('server')->where('id',$s['server_id'])->lock(true)->find();
+            $source=$this->table('source')->where('server_id',$s['server_id'])->find();
+            if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 ||
+                (int)$server['upstream_use']!==0 || hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$s['fingerprint']) {
+                throw new \DomainException('上游接口身份或启用状态已变化');
+            }
+            $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+            if (!$op || $op['state']!=='failed_confirmed' || (int)$op['attempts']!==1 ||
+                (int)$op['lease_until']>$this->now() || !in_array($host['status'],['Pending','Failed'],true) ||
+                $this->table('delivery')->where('host_id',$id)->find()) {
+                throw new \DomainException('仅允许重试已确认失败的上游订单；结果不明请先点击拉取核实');
+            }
+            // Keep the failed order number in the native host name until a new
+            // upstream number is confirmed; the operation gets a fresh idempotency key.
+            if ($op['upstream_no']!=='') { PurchaseApi::identifier($op['upstream_no']); }
+            $external='I2C'.bin2hex(random_bytes(16));
+            $this->table('operation')->where('host_id',$id)->update([
+                'external_no'=>$external,'upstream_no'=>'','state'=>'ready','attempts'=>0,'polls'=>0,
+                'next_at'=>$this->now(),'lease_token'=>'','lease_until'=>0,'submitted_at'=>0,
+                'updated_at'=>$this->now(),'last_code'=>'MANUAL_RETRY_READY'
+            ]);
+            Db::name('host')->where('id',$id)->update(['status'=>'Pending','active_time'=>0,'due_time'=>0,'update_time'=>$this->now()]);
+            return ['state'=>'ready','external_no'=>$external,'previous_upstream_no'=>$op['upstream_no'],'actor'=>$actor];
+        });
+    }
+    private function gateway(array $s)
+    {
+        $g=call_user_func($this->gatewayFactory,(int)$s['server_id']);
+        if (!$g instanceof PurchaseGateway || $g->fingerprint()!==$s['fingerprint']) { throw new \DomainException('上游身份不匹配'); }
+        return $g;
+    }
+    /** Run at most ten due operations per bounded scheduler invocation. No frontend execution. */
+    public function tick()
+    {
+        $ids=$this->table('operation')->whereIn('state',['ready','submitting','processing','uncertain'])->where('next_at','<=',$this->now())
+            ->where('lease_until','<=',$this->now())->order('next_at')->limit(10)->column('host_id');
+        $started=microtime(true);
+        foreach ($ids as $id) {
+            if (microtime(true)-$started>40) { break; }
+            try { $this->step($id); }
+            catch (\Throwable $e) {
+                // Isolate poison jobs; never log SQL, gateway exceptions or decrypted payloads.
+                $this->table('operation')->where('host_id',$id)->whereIn('state',['ready','submitting','processing','uncertain'])
+                    ->update(['next_at'=>$this->now()+300,'last_code'=>'LOCAL_REVIEW_REQUIRED']);
+            }
+        }
+        return count($ids);
+    }
+    public function step($id)
+    {
+        $op=$this->table('operation')->where('host_id',$id)->find();
+        if (!$op || !in_array($op['state'],['ready','submitting','processing','uncertain'],true) || (int)$op['next_at']>$this->now() || (int)$op['lease_until']>$this->now()) { return; }
+        $s=$this->snapshot($id);
+        try { $gateway=$this->gateway($s); }
+        catch (\Throwable $e) { $this->table('operation')->where('host_id',$id)->where('state',$op['state'])->update(['next_at'=>$this->now()+300,'last_code'=>'SOURCE_UNAVAILABLE']); return; }
+        if ($op['state']==='ready') {
+            if (!$gateway->canSubmit()) { return; } // Do not consume a purchase claim while write gate is closed.
+            try { $gateway->preflight($s['data']); }
+            catch (\Throwable $e) { $this->table('operation')->where('host_id',$id)->where('state','ready')->update(['next_at'=>$this->now()+300,'last_code'=>'PREFLIGHT_HELD']); return; }
+            $token=bin2hex(random_bytes(16));
+            $claimed=Db::transaction(function () use ($id,$s,$token) {
+                list($host,$item)=$this->authority($s);
+                if ($host['status']!=='Pending') { return false; }
+                $server=Db::name('server')->where('id',$s['server_id'])->lock(true)->find();
+                if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
+                    hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$s['fingerprint']) { return false; }
+                return $this->table('operation')->where('host_id',$id)->where('item_id',$item['id'])->where('state','ready')->where('attempts',0)->update([
+                    'state'=>'submitting','attempts'=>1,'submitted_at'=>$this->now(),'updated_at'=>$this->now(),
+                    'lease_token'=>$token,'lease_until'=>$this->now()+120,'next_at'=>$this->now()+120])===1;
+            });
+            if (!$claimed) { return; }
+            // This point is intentionally outside a transaction. A crash must never revert submitting to ready.
+            try {
+                $number=PurchaseApi::identifier($gateway->create($s['data'],$op['external_no']));
+                $this->recordUpstream($id,$token,$number,['state'=>'processing','lease_until'=>0,'next_at'=>$this->now()+60,'updated_at'=>$this->now(),'last_code'=>'ACCEPTED']);
+            } catch (\Throwable $e) {
+                $this->fenced($id,$token)->update(['state'=>'uncertain','lease_until'=>0,'next_at'=>$this->now()+60,'updated_at'=>$this->now(),'last_code'=>'SUBMIT_UNKNOWN']);
+            }
+            return;
+        }
+        $token=bin2hex(random_bytes(16));
+        $claimed=$this->table('operation')->where('host_id',$id)->whereIn('state',['submitting','processing','uncertain'])->where('lease_until','<=',$this->now())
+            ->update(['lease_token'=>$token,'lease_until'=>$this->now()+120]);
+        if (!$claimed) { return; }
+        $this->lookupExisting($s,$op,$gateway,$token);
+    }
+    /** Explicit operator recovery of an EXISTING order only. Never calls preflight/create/step.
+     * For legacy snapshots without a confirmed field policy, the missing autoRenew
+     * exception is permitted only for a documented sandbox test, never production.
+     * The exception is scoped to this synchronous lease; crash/retry defaults back to strict.
+     */
+    public function recoverExisting($id,$actor,$reason,$sandboxMissing=false)
+    {
+        if (!is_string($actor) || !preg_match('/^[a-zA-Z0-9:_-]{1,96}$/D',$actor) ||
+            !is_string($reason) || trim($reason)==='' || strlen($reason)>500 || !preg_match('//u',$reason) || !is_bool($sandboxMissing)) {
+            throw new \DomainException('恢复操作必须记录操作者及核实原因');
+        }
+        $s=$this->snapshot($id); $gateway=$this->gateway($s); $token=bin2hex(random_bytes(16));
+        $claim=Db::transaction(function () use ($id,$s,$actor,$reason,$sandboxMissing,$token) {
+            list($host,$item)=$this->authority($s);
+            $server=Db::name('server')->where('id',$s['server_id'])->lock(true)->find();
+            if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
+                hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$s['fingerprint'] ||
+                ($sandboxMissing && $server['url']!=='https://api-sandbox.ipipd.com')) { throw new \DomainException('恢复接口身份无效或不是沙箱'); }
+            $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+            if ($op && $op['state']==='delivered' && $this->table('delivery')->where('host_id',$id)->find()) { return null; }
+            if (!$op || $op['state']!=='manual_review' || (int)$op['lease_until']>$this->now() || (int)$op['attempts']!==1 ||
+                (int)$op['item_id']!==(int)$item['id'] || $host['status']!=='Pending' || $this->table('delivery')->where('host_id',$id)->find()) {
+                throw new \DomainException('仅允许恢复已提交一次且等待人工核实的现有订单');
+            }
+            PurchaseApi::identifier($op['upstream_no']); PurchaseApi::identifier($op['external_no']);
+            $audit=$this->table('recovery')->insertGetId(['host_id'=>$id,'actor'=>$actor,'reason'=>$reason,
+                'sandbox_missing_autorenew'=>$sandboxMissing?1:0,'previous_code'=>$op['last_code'],'created_at'=>$this->now()]);
+            $this->table('operation')->where('host_id',$id)->update(['state'=>'processing','lease_token'=>$token,
+                'lease_until'=>$this->now()+120,'updated_at'=>$this->now(),'last_code'=>'RECOVERY_LOOKUP']);
+            return [$op,$audit];
+        });
+        if ($claim===null) { return 'delivered'; }
+        $this->lookupExisting($s,$claim[0],$gateway,$token,$sandboxMissing);
+        $state=$this->table('operation')->where('host_id',$id)->value('state');
+        $this->table('recovery')->where('id',$claim[1])->update(['outcome'=>$state]);
+        return $state;
+    }
+    /**
+     * Native admin host sync: query an existing upstream order/instance only.
+     * This path never creates or renews an upstream order and does not require sales gates.
+     */
+    public function syncExisting($id,$actor='native_sync')
+    {
+        if (!is_string($actor) || !preg_match('/^[a-zA-Z0-9:_-]{1,96}$/D',$actor)) throw new \DomainException('无效操作者');
+        $s=$this->snapshot($id); $gateway=$this->gateway($s);
+        $host=Db::name('host')->where('id',$id)->where('is_delete',0)->find();
+        if (!$host || (int)$host['client_id']!==(int)$s['client_id'] || (int)$host['product_id']!==(int)$s['product_id'] ||
+            (int)$host['server_id']!==(int)$s['server_id'] || (int)$host['order_id']!==(int)$s['order_id']) {
+            throw new \DomainException('IPIPD 产品与付款前订单关联不一致');
+        }
+        $op=$this->table('operation')->where('host_id',$id)->find();
+        $delivery=$this->table('delivery')->where('host_id',$id)->find();
+        if ($delivery) {
+            if (!$op || $op['state']!=='delivered' || !in_array($host['status'],['Active','Suspended'],true)) throw new \DomainException('交付状态需核实');
+            if ((int)$delivery['server_id']!==(int)$s['server_id']) { throw new \DomainException('IPIPD 交付接口关联不一致'); }
+            if (!method_exists($gateway,'inspect')) { throw new \DomainException('当前接口不支持实例查询'); }
+            $instance=$gateway->inspect($delivery['proxy_id']);
+            if (!is_array($instance) || ($instance['proxyId']??null)!==$delivery['proxy_id'] || ($instance['status']??null)!==2 ||
+                !is_string($instance['ip']??null) || !filter_var($instance['ip'],FILTER_VALIDATE_IP) ||
+                !is_int($instance['port']??null) || $instance['port']<1 || $instance['port']>65535 ||
+                $instance['ip']!==$delivery['ip'] || (int)$instance['port']!==(int)$delivery['port']) {
+                throw new \UnexpectedValueException('上游实例身份或连接信息不一致');
+            }
+            $expires=$this->millis($instance['expiresAt']??null);
+            if ($expires<= $this->now()) { throw new \DomainException('上游实例已过期，未覆盖本地到期时间'); }
+            if (abs($expires-(int)$host['due_time'])>60 || abs($expires-(int)$delivery['expires_at'])>60) {
+                return ['state'=>'expiry_mismatch','delivery'=>null];
+            }
+            // A read must not erase a paid-but-unfulfilled renewal or reactivate a suspended host.
+            $check=function () use ($id) {
+                return Db::name('module_ipipd_renewal')->alias('r')->join('order b','b.id=r.order_id')
+                    ->where('r.host_id',$id)->where('b.status','Paid')->where('r.state','<>','delivered')->count();
+            };
+            if ($check()) return ['state'=>'renewal_pending','delivery'=>null];
+            Db::transaction(function () use ($id,$host,$delivery,$check) {
+                $current=Db::name('host')->where('id',$id)->lock(true)->find();
+                $locked=$this->table('delivery')->where('host_id',$id)->lock(true)->find();
+                if (!$current || $locked!==$delivery || $check()) throw new \DomainException('交付或续费处理中，请重新核实');
+                foreach (['status','is_delete','client_id','server_id','product_id','order_id','due_time'] as $key) {
+                    if ($current[$key]!==$host[$key]) throw new \DomainException('本地产品已变化，请重新拉取');
+                }
+            });
+            return ['state'=>'delivered','delivery'=>$delivery];
+        }
+        if (!$op || !in_array($op['state'],['submitting','processing','uncertain','manual_review'],true) ||
+            (int)$op['attempts']!==1 || (int)$op['lease_until']>$this->now()) {
+            throw new \DomainException('没有可拉取的已提交上游订单，请先核对订单状态');
+        }
+        $token=bin2hex(random_bytes(16));
+        $audit=0;
+        $claimed=Db::transaction(function () use ($id,$s,$token,$actor,&$audit) {
+            list($current,$item)=$this->authority($s);
+            $row=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+            if (!$row || (int)$row['attempts']!==1 || (int)$row['lease_until']>$this->now() ||
+                $current['status']!=='Pending' || (int)$row['item_id']!==(int)$item['id'] || $this->table('delivery')->where('host_id',$id)->find() ||
+                !in_array($row['state'],['submitting','processing','uncertain','manual_review'],true)) { return null; }
+            $audit=$this->table('recovery')->insertGetId(['host_id'=>$id,'actor'=>$actor,'reason'=>'IDCsmart 原生拉取：仅核验已有订单',
+                'sandbox_missing_autorenew'=>0,'previous_code'=>$row['last_code'],'created_at'=>$this->now()]);
+            $this->table('operation')->where('host_id',$id)->update(['state'=>'processing','lease_token'=>$token,'lease_until'=>$this->now()+120,'updated_at'=>$this->now(),'last_code'=>'NATIVE_SYNC_LOOKUP']);
+            return $row;
+        });
+        if (!$claimed) { throw new \DomainException('上游查询正在进行，请稍后重试'); }
+        $this->lookupExisting($s,$claimed,$gateway,$token,false);
+        $state=$this->table('operation')->where('host_id',$id)->value('state');
+        $this->table('recovery')->where('id',$audit)->update(['outcome'=>$state]);
+        return ['state'=>$state,'delivery'=>$this->table('delivery')->where('host_id',$id)->find()];
+    }
+    private function lookupExisting(array $s,array $op,PurchaseGateway $gateway,$token,$sandboxMissing=false)
+    {
+        $id=$s['host_id'];
+        try {
+            $result=$gateway->lookup($s['data'],$op['external_no'],$op['upstream_no']);
+            if ($result===null) { $this->waiting($op,$token,'ORDER_NOT_FOUND'); return; }
+            $order=$result['order'];
+            if (($order['externalOrderNo'] ?? null)!==$op['external_no'] || ($op['upstream_no']!=='' && ($order['orderNo'] ?? null)!==$op['upstream_no']) ||
+                ($order['type'] ?? null)!==1 || ($order['quantity'] ?? null)!==1 || ($order['days'] ?? null)!==$s['data']['days'] ||
+                ($order['currency'] ?? null)!==$s['data']['currency']) { throw new \UnexpectedValueException('identity_mismatch'); }
+            $number=PurchaseApi::identifier($order['orderNo']);
+            $this->recordUpstream($id,$token,$number);
+            if (($order['status'] ?? null)===4 || ($order['status'] ?? null)===5) { $this->terminal($id,$token,'failed_confirmed','UPSTREAM_FAILED'); return; }
+            if (in_array($order['status'] ?? null,[6,7,8],true)) { $this->terminal($id,$token,'manual_review','UPSTREAM_REVERSED'); return; }
+            if (in_array($order['status'] ?? null,[0,1,2],true)) { $this->waiting($op,$token,'UPSTREAM_PROCESSING'); return; }
+            if (($order['status'] ?? null)!==3) { throw new \UnexpectedValueException('unknown_order_state'); }
+            if ($result['instance']===null) { $this->waiting($op,$token,'INSTANCE_PENDING'); return; }
+            $delivery=$this->validateDelivery($s,$order,$result['instance'],$sandboxMissing);
+            $this->deliver($id,$token,$s,$delivery);
+        } catch (\UnexpectedValueException $e) {
+            $code=$e->getMessage()==='unverified_auto_renew' ? 'AUTORENEW_UNVERIFIED' : 'RESPONSE_CONFLICT';
+            $this->terminal($id,$token,'manual_review',$code);
+        }
+        catch (\Throwable $e) { $this->waiting($op,$token,'LOOKUP_OR_LOCAL_FAILURE'); }
+    }
+    private function recordUpstream($id,$token,$number,array $changes=[])
+    {
+        Db::transaction(function () use ($id,$token,$number,$changes) {
+            // Same lock order as delivery/recovery. A revoked lease cannot rename any host.
+            Db::name('host')->where('id',$id)->lock(true)->find();
+            $op=$this->fenced($id,$token)->lock(true)->find();
+            if (!$op) { return; }
+            $this->fenced($id,$token)->update(array_merge($changes,['upstream_no'=>$number]));
+            // Only the first persisted order number changes the native display identifier.
+            // Later polling leaves any subsequent administrator rename alone.
+            if ($op['upstream_no']!==$number) { UpstreamIdentifier::sync($id); }
+        });
+    }
+    private function fenced($id,$token) { return $this->table('operation')->where('host_id',$id)->where('lease_token',$token)->whereIn('state',['submitting','processing','uncertain']); }
+    private function terminal($id,$token,$state,$code)
+    {
+        $this->fenced($id,$token)->update(['state'=>$state,'last_code'=>$code,'lease_until'=>0,'updated_at'=>$this->now()]);
+    }
+    private function waiting(array $op,$token,$code)
+    {
+        $polls=(int)$op['polls']+1;
+        if ($this->now()-(int)$op['submitted_at']>=86400 || $polls>=48) { $this->terminal($op['host_id'],$token,'manual_review','RECONCILIATION_LIMIT'); return; }
+        $state=in_array($code,['UPSTREAM_PROCESSING','INSTANCE_PENDING'],true) ? 'processing' : 'uncertain';
+        $this->fenced($op['host_id'],$token)->update(['state'=>$state,'polls'=>$polls,'next_at'=>$this->now()+min(1800,60*(2**min($polls,5))),
+            'lease_until'=>0,'last_code'=>$code,'updated_at'=>$this->now()]);
+    }
+    private function millis($value)
+    {
+        if ((!is_string($value) && !is_int($value)) || !preg_match('/^[1-9][0-9]{12}$/D',(string)$value)) { throw new \UnexpectedValueException('expected_millisecond_timestamp'); }
+        $seconds=(int)floor((int)$value/1000);
+        if ($seconds>2147483647) { throw new \UnexpectedValueException('native_timestamp_out_of_range'); }
+        return $seconds;
+    }
+    private function validateDelivery(array $s,array $order,array $i,$sandboxMissing=false)
+    {
+        $proxy=PurchaseApi::identifier($i['proxyId'] ?? null); $r=$s['data']['resource'];
+        if (!isset($order['instances']) || !is_array($order['instances']) || count($order['instances'])!==1 || ($order['instances'][0]['proxyId'] ?? null)!==$proxy) {
+            throw new \UnexpectedValueException('instance_identity_mismatch');
+        }
+        // Both endpoints document StaticInstanceV2DTO. Real sandbox search omits ispType,
+        // but the authenticated order's SAME proxyId includes it. Never infer from our request.
+        $embedded=$order['instances'][0];
+        foreach (['countryCode','cityCode','status','ip','port','ispType','autoRenew'] as $field) {
+            if (array_key_exists($field,$i) && array_key_exists($field,$embedded) && $i[$field]!==$embedded[$field]) {
+                throw new \UnexpectedValueException('conflicting_instance_evidence');
+            }
+        }
+        foreach (['ispType','autoRenew'] as $field) {
+            if (!array_key_exists($field,$i) && array_key_exists($field,$embedded)) { $i[$field]=$embedded[$field]; }
+        }
+        // Only omission is covered by the confirmed, frozen new-purchase policy.
+        // Explicit null/true/invalid values and contradictory evidence stay fail-closed.
+        // Old snapshots retain strict semantics, except the existing audited sandbox recovery.
+        $manualDefaults=($s['data']['field_policy'] ?? null)===self::FIELD_POLICY;
+        $unknown=!array_key_exists('autoRenew',$i);
+        if ((!$unknown && !is_bool($i['autoRenew'])) || ($unknown && !$manualDefaults && !$sandboxMissing)) { throw new \UnexpectedValueException('unverified_auto_renew'); }
+        if (
+            ($i['status'] ?? null)!==2 || (!$unknown && $i['autoRenew']!==false) || ($i['countryCode'] ?? null)!==$r['countryCode'] ||
+            ($i['cityCode'] ?? null)!==$r['cityCode'] || ($i['ispType'] ?? null)!==$r['ispType'] ||
+            !is_string($i['ip'] ?? null) || !filter_var($i['ip'],FILTER_VALIDATE_IP) || !is_int($i['port'] ?? null) || $i['port']<1 || $i['port']>65535) { throw new \UnexpectedValueException('instance_identity_or_connection_mismatch'); }
+        foreach (['username','password'] as $key) {
+            if (!is_string($i[$key] ?? null) || $i[$key]==='' || strlen($i[$key])>512 || !preg_match('//u',$i[$key]) || preg_match('/[\x00-\x1f\x7f]/',$i[$key])) { throw new \UnexpectedValueException('invalid_credentials'); }
+        }
+        $active=$this->millis($i['activatedAt'] ?? null); $expiry=$this->millis($i['expiresAt'] ?? null);
+        if ($expiry<=$this->now() || $active>$this->now()+300 || $expiry-$active < $s['data']['days']*86400-300) { throw new \UnexpectedValueException('invalid_instance_expiry'); }
+        return ['host_id'=>$s['host_id'],'server_id'=>$s['server_id'],'proxy_id'=>$proxy,'ip'=>$i['ip'],'port'=>$i['port'],
+            'credentials'=>$this->vault->seal(['username'=>$i['username'],'password'=>$i['password']],$this->context($s['host_id'],$s['server_id'],$proxy)),
+            'activated_at'=>$active,'expires_at'=>$expiry];
+    }
+    private function context($host,$server,$proxy) { return 'ipipd:'.$host.':'.$server.':'.$proxy; }
+    private function deliver($id,$token,array $s,array $delivery)
+    {
+        Db::transaction(function () use ($id,$token,$s,$delivery) {
+            list($host,$item)=$this->authority($s);
+            if ($host['status']!=='Pending') { $this->terminal($id,$token,'manual_review','HOST_STATE_CONFLICT'); return; }
+            $locked=$this->fenced($id,$token)->lock(true)->find();
+            if (!$locked || (int)$locked['item_id']!==(int)$item['id']) { return; }
+            $this->table('delivery')->insert($delivery);
+            Db::name('host')->where('id',$id)->update(['status'=>'Active','active_time'=>$delivery['activated_at'],'due_time'=>$delivery['expires_at'],'update_time'=>$this->now()]);
+            $this->table('outbox')->insert(['host_id'=>$id,'event'=>'host_active','state'=>'pending','created_at'=>$this->now()]);
+            $this->terminal($id,$token,'delivered','DELIVERED');
+        });
+    }
+    /** Ownership is checked before reading/decrypting any proxy credentials. */
+    public function customer($hostId,$clientId,$reveal=false)
+    {
+        if ((int)$clientId<=0) { throw new \DomainException('请先登录'); }
+        $host=Db::name('host')->where('id',$hostId)->where('client_id',$clientId)->where('is_delete',0)->find();
+        $s=$this->snapshot($hostId);
+        if (!$host || (int)$s['client_id']!==(int)$clientId || (int)$host['product_id']!==(int)$s['product_id'] || (int)$host['server_id']!==(int)$s['server_id']) { throw new \DomainException('无权访问该产品'); }
+        $op=$this->table('operation')->where('host_id',$hostId)->find();
+        $state=$op ? $op['state'] : 'waiting_payment';
+        $product=Db::name('product')->where('id',$s['product_id'])->find();
+        $result=['host_id'=>(int)$hostId,'state'=>$state,'credentials_available'=>false,
+            'product_name'=>$product ? $product['name'] : '', 'host_status'=>$host['status'],
+            'order_id'=>(int)$host['order_id'],'billing_cycle'=>$host['billing_cycle_name']];
+        if ($state==='manual_review') {
+            $result['review_message']=($op['last_code']==='AUTORENEW_UNVERIFIED') ? '上游自动续费状态未明确，等待管理员核实；请勿重复购买。' : '上游结果或本地状态需要管理员核实；请勿重复购买。';
+        }
+        if ($state!=='delivered') { return $result; }
+        $d=$this->table('delivery')->where('host_id',$hostId)->find();
+        if (!$d) { throw new \DomainException('交付记录需核实'); }
+        if ($host['status']==='Pending') { $result['state']='local_review'; }
+        $result['ip']=$d['ip']; $result['port']=(int)$d['port']; $result['expires_at']=(int)$d['expires_at'];
+        $exception=$this->table('recovery')->where('host_id',$hostId)->where('sandbox_missing_autorenew',1)->whereIn('outcome',['claimed','delivered'])->find();
+        if ($exception) { $result['notice']='沙箱测试订单：自动续费字段未返回，状态仍未知；已按本次测试授权交付，不代表已关闭自动续费。'; }
+        $result['credentials_available']=$host['status']==='Active' && (int)$d['expires_at']>$this->now();
+        if ($reveal) {
+            if (!$result['credentials_available']) { throw new \DomainException('当前状态不能读取连接凭证'); }
+            $result['credentials']=$this->vault->open($d['credentials'],$this->context($hostId,$d['server_id'],$d['proxy_id']));
+        }
+        return $result;
+    }
+}

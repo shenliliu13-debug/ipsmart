@@ -1,0 +1,24 @@
+<link rel="stylesheet" href="/plugins/server/ipipd/template/client/delivery.css" />
+<section id="ipipd-delivery" data-host-id="{$ipipd_host_id}" aria-labelledby="ipipd-delivery-title">
+  <h2 id="ipipd-delivery-title">代理连接信息</h2>
+  <p id="ipipd-delivery-product"></p>
+  <p id="ipipd-delivery-status" role="status" aria-live="polite">正在读取交付状态…</p>
+  <p id="ipipd-delivery-notice" class="ipipd-help"></p>
+  <dl>
+    <dt>IP 地址</dt><dd id="ipipd-delivery-ip">—</dd>
+    <dt>端口</dt><dd id="ipipd-delivery-port">—</dd>
+    <dt>到期时间（本地时区）</dt><dd id="ipipd-delivery-expiry">—</dd>
+  </dl>
+  <div class="ipipd-actions">
+    <button type="button" id="ipipd-delivery-refresh">刷新状态</button>
+    <button type="button" id="ipipd-delivery-reveal" disabled>显示账号密码</button>
+    <button type="button" id="ipipd-delivery-hide" disabled>隐藏账号密码</button>
+  </div>
+  <div id="ipipd-delivery-secret" hidden>
+    <label>连接账号<input id="ipipd-delivery-user" readonly autocomplete="off" spellcheck="false" /></label>
+    <label>连接密码<input id="ipipd-delivery-password" readonly autocomplete="off" spellcheck="false" /></label>
+  </div>
+  <p class="ipipd-help">账号密码仅按需读取，60 秒后或切换页面时隐藏。请妥善保管，不要发送到工单或聊天中。手动续费以独立入口的开放状态为准；暂停和更换 IP 暂未开放。</p>
+</section>
+<script src="/plugins/server/ipipd/template/client/delivery.js"></script>
+{include file="../public/plugins/server/ipipd/template/client/renewal.html" /}

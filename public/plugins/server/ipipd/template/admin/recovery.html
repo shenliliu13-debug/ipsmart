@@ -1,0 +1,21 @@
+<section id="ipipd-recovery" style="padding:24px;border-bottom:1px solid #ddd" aria-labelledby="ipipd-recovery-title">
+  <h2 id="ipipd-recovery-title">异常订单人工处理</h2>
+  <p>正常情况请打开 IDCsmart 主机详情，点击产品操作里的“拉取上游信息”。该原生按钮现在会查询 IPIPD 已保存订单并同步 IP、状态和到期时间，不会重新采购或续费。</p>
+  <p>本区域仅用于原生拉取后仍显示“需人工核实”的已提交订单。它只查询模块保存的现有订单关联，不创建上游订单、不续费、不修改自动续费设置；已交付订单不会重复处理。</p>
+  <button type="button" id="ipipd-recovery-refresh">刷新采购记录</button>
+  <p id="ipipd-recovery-gate"></p>
+  <label for="ipipd-recovery-host">选择产品实例（Host ID，不是商品 ID）</label>
+  <select id="ipipd-recovery-host" style="display:block;max-width:100%;margin:8px 0"><option value="">请选择采购记录</option></select>
+  <p id="ipipd-recovery-detail" style="white-space:pre-wrap"></p>
+  <label for="ipipd-recovery-reason">核实原因（不填写密钥或代理密码）</label>
+  <input id="ipipd-recovery-reason" maxlength="160" type="text" style="display:block;width:100%;box-sizing:border-box;margin:8px 0" />
+  <button type="button" id="ipipd-recovery-prepare" disabled>人工核实并恢复交付</button>
+  <div id="ipipd-recovery-confirmation" hidden style="padding:16px;background:#fff8e8;margin-top:12px" role="region" aria-label="恢复交付二次确认">
+    <p id="ipipd-recovery-summary"></p>
+    <p>将严格校验付款、归属和上游资源。缺失自动续费字段仍会拦截；不会使用沙箱跳过校验选项。</p>
+    <button type="button" id="ipipd-recovery-confirm">确认查询并恢复</button>
+    <button type="button" id="ipipd-recovery-cancel">取消恢复</button>
+  </div>
+  <p id="ipipd-recovery-message" role="status" aria-live="polite"></p>
+</section>
+<script src="/plugins/server/ipipd/template/admin/recovery.js"></script>

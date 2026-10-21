@@ -1,0 +1,201 @@
+<?php
+// Included after purchase integration tests; real native CartModel/ModuleLogic, no application bootstrap.
+require __DIR__.'/native-cart-fixtures.php';
+require_once dirname(__DIR__,2).'/vendor/topthink/framework/src/helper.php';
+\think\Container::getInstance()->instance('http',new class { public function getName() { return 'home'; } });
+if (!defined('WEB_ROOT')) { define('WEB_ROOT',dirname(__DIR__,2).'/public/'); }
+$sql=file_get_contents(dirname(__DIR__,2).'/public/install/idcsmart.sql');
+foreach (['cart','upstream_product','self_defined_field','self_defined_field_link','self_defined_field_value','product_group'] as $table) {
+    if (!preg_match('/CREATE TABLE `idcsmart_'.$table.'` \(.*?\) ENGINE=[^;]+;/s',$sql,$m)) { throw new RuntimeException('Missing native cart table DDL'); }
+    \think\facade\Db::execute(str_replace('`idcsmart_'.$table.'`','`fixture_'.$table.'`',$m[0]));
+}
+$GLOBALS['ipipd_native_config']['currency_code']='CNY';
+$GLOBALS['ipipd_native_config']['website_url']='http://127.0.0.1';
+$GLOBALS['ipipd_cart_notices']=[];
+function cartFixtureP() {
+    \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
+    putenv('IPIPD_FULFILLMENT_ENABLED=1'); putenv('IPIPD_SALES_ENABLED=1');
+    putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
+    putenv('IPIPD_PURCHASE_WRITES_ENABLED'); putenv('IPIPD_NOTIFICATIONS_ENABLED');
+    $cart=new \app\home\model\CartModel(); $cart->clearCart([]); return $cart;
+}
+function cartCleanupP() {
+    unset($GLOBALS['ipipd_cart_before_hook'],$GLOBALS['ipipd_cart_after_hook']);
+    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_SALES_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
+}
+function cartInputP($days=30) { return ['product_id'=>5,'qty'=>1,'config_options'=>['days'=>$days]]; }
+function countsCartP() {
+    $counts=[];
+    foreach (['order','host','order_item','module_ipipd_snapshot','module_ipipd_operation','fake_upstream'] as $table) {
+        $counts[$table]=(int)\think\facade\Db::name($table)->count();
+    }
+    $counts['qty']=(int)\think\facade\Db::name('product')->where('id',5)->value('qty'); return $counts;
+}
+$test('G01: REAL native cart add and settle freeze the quote BEFORE any payment or item insert',function () use ($service) {
+    $cart=cartFixtureP();
+    try {
+        $before=countsCartP(); $observed=0;
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$params) use (&$observed) {
+            if ($name!=='after_host_create') { return; }
+            $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$params['id'])->find();
+            if (!$snapshot) { throw new RuntimeException('Pre-payment snapshot missing'); }
+            eqP(\think\facade\Db::name('order')->where('id',$snapshot['order_id'])->value('status'),'Unpaid');
+            eqP((int)\think\facade\Db::name('order_item')->where('host_id',$params['id'])->count(),0);
+            $observed++;
+        };
+        eqP($cart->createCart(cartInputP(60))['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? '')); eqP($observed,1);
+        eqP($r['data']['amount'],'38.00'); eqP(count($r['data']['host_ids']),1);
+        $h=$r['data']['host_ids'][0]; $o=$r['data']['order_id'];
+        $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->find(); $payload=json_decode($snapshot['payload'],true);
+        eqP($payload['days'],60); eqP($payload['unit_price'],'38.00');
+        eqP(\think\facade\Db::name('host')->where('id',$h)->value('status'),'Unpaid');
+        eqP((int)\think\facade\Db::name('order_item')->where('host_id',$h)->count(),1);
+        eqP(stateP($h),null); eqP((int)\think\facade\Db::name('fake_upstream')->count(),$before['fake_upstream']);
+        rejectP(function () use ($service,$o) { $service->paid($o); });
+    } finally { cartCleanupP(); }
+});
+$test('G02: snapshot insert failure rolls back native order, host, stock and persisted cart',function () use ($pdo) {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $before=countsCartP();
+        $saved=\think\facade\Db::name('cart')->where('client_id',7)->value('data');
+        $pdo->exec("CREATE TRIGGER fixture_cart_snapshot_fail BEFORE INSERT ON fixture_module_ipipd_snapshot FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture snapshot unavailable'");
+        try { eqP($cart->settle([0])['status'],400); }
+        finally { $pdo->exec('DROP TRIGGER fixture_cart_snapshot_fail'); }
+        eqP(countsCartP(),$before); eqP(\think\facade\Db::name('cart')->where('client_id',7)->value('data'),$saved);
+    } finally { cartCleanupP(); }
+});
+$test('G03: failure AFTER snapshot rolls back snapshot too, not just the native order',function () use ($pdo) {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP(90))['status'],200); $before=countsCartP(); $seen=false;
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$param) use (&$seen) {
+            if ($name==='after_host_create') { $seen=(bool)\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$param['id'])->find(); }
+        };
+        $pdo->exec("CREATE TRIGGER fixture_cart_item_fail BEFORE INSERT ON fixture_order_item FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture item unavailable'");
+        try { eqP($cart->settle([0])['status'],400); }
+        finally { $pdo->exec('DROP TRIGGER fixture_cart_item_fail'); }
+        eqP($seen,true); eqP(countsCartP(),$before);
+    } finally { cartCleanupP(); }
+});
+$test('G04: invalid site currency fails during pre-payment capture and rolls back native sale',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $before=countsCartP();
+        $GLOBALS['ipipd_native_config']['currency_code']='';
+        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
+    } finally { $GLOBALS['ipipd_native_config']['currency_code']='CNY'; cartCleanupP(); }
+});
+$test('G05: native cart edit recomputes cycle; quantity-only edit cannot bypass single-instance settlement',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200);
+        eqP($cart->updateCart(array_merge(cartInputP(90),['position'=>0]))['status'],200);
+        eqP($cart->updateCartQty(['position'=>0,'qty'=>2])['status'],200); $before=countsCartP();
+        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
+        eqP($cart->updateCartQty(['position'=>0,'qty'=>1])['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200); eqP($r['data']['amount'],'56.00');
+        $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$r['data']['host_ids'][0])->find();
+        eqP(json_decode($snapshot['payload'],true)['days'],90);
+    } finally { cartCleanupP(); }
+});
+$test('G06: repeated add merges natively, but merged quantity cannot result in unapproved procurement',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); eqP($cart->createCart(cartInputP())['status'],200);
+        $stored=json_decode(\think\facade\Db::name('cart')->where('client_id',7)->value('data'),true);
+        eqP(count($stored),1); eqP($stored[0]['qty'],2); $before=countsCartP();
+        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
+    } finally { cartCleanupP(); }
+});
+$test('G07: afterSettle fallback captures when the after_host_create listener is unavailable',function () {
+    $cart=cartFixtureP(); $listener=$GLOBALS['ipipd_purchase_test_hooks']['after_host_create'];
+    unset($GLOBALS['ipipd_purchase_test_hooks']['after_host_create']);
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200);
+        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$r['data']['host_ids'][0])->count(),1);
+    } finally { $GLOBALS['ipipd_purchase_test_hooks']['after_host_create']=$listener; cartCleanupP(); }
+});
+$test('G08: REAL cart multi-line order and native payment reach fake delivery without early activation',function () use ($service,$clock) {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP(30))['status'],200); eqP($cart->createCart(cartInputP(60))['status'],200);
+        $r=$cart->settle([0,1]); eqP($r['status'],200); eqP($r['data']['amount'],'58.00'); eqP(count($r['data']['host_ids']),2);
+        $o=$r['data']['order_id']; $GLOBALS['ipipd_native_purchase_service']=$service;
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        eqP((new \app\common\model\OrderModel())->processPaidOrder($o),true);
+        foreach ($r['data']['host_ids'] as $h) {
+            eqP(stateP($h),'ready'); $service->step($h); eqP(\think\facade\Db::name('host')->where('id',$h)->value('status'),'Pending');
+            pollsP($service,$clock,$h); eqP(stateP($h),'delivered');
+        }
+        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$o)->count(),2);
+    } finally { cartCleanupP(); }
+});
+$test('G09: changed mapping between quote and capture aborts native settlement without orphan records',function () {
+    $cart=cartFixtureP(); $prices=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->value('prices');
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $before=countsCartP();
+        $GLOBALS['ipipd_cart_before_hook']=function ($name) {
+            if ($name==='after_host_create') { \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['prices'=>json_encode([30=>'99.00'])]); }
+        };
+        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
+        eqP(\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->value('prices'),$prices);
+    } finally { \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['prices'=>$prices]); cartCleanupP(); }
+});
+$test('G10: native after-order hook cannot lower the bill total while leaving a full-price IPIPD item',function () use ($service) {
+    $cart=cartFixtureP();
+    try {
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$params) {
+            if ($name==='after_order_create') { \think\facade\Db::name('order')->where('id',$params['id'])->update(['amount'=>'0.01','amount_unpaid'=>'0.01']); }
+        };
+        eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200);
+        $o=$r['data']['order_id']; $h=$r['data']['host_ids'][0];
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        rejectP(function () use ($service,$o) { $service->paid($o); }); eqP(stateP($h),null);
+    } finally { cartCleanupP(); }
+});
+$test('G11: negative discount lines cannot make a paid low-value bill eligible for procurement',function () use ($service) {
+    list($o,$h)=fixtureP($service);
+    seedP('order_item',['order_id'=>$o,'client_id'=>7,'host_id'=>0,'product_id'=>0,'type'=>'discount','rel_id'=>0,'amount'=>'-19.99']);
+    \think\facade\Db::name('order')->where('id',$o)->update(['amount'=>'0.01','amount_unpaid'=>'0.00','status'=>'Paid']);
+    rejectP(function () use ($service,$o) { $service->paid($o); }); eqP(stateP($h),null);
+});
+$test('G12: bill-total tampering after enqueue is rechecked before the fake upstream submit',function () use ($service) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h);
+    $before=(int)\think\facade\Db::name('fake_upstream')->count();
+    \think\facade\Db::name('order')->where('id',$o)->update(['amount'=>'0.01']);
+    rejectP(function () use ($service,$h) { $service->step($h); });
+    eqP((int)\think\facade\Db::name('fake_upstream')->count(),$before);
+    eqP((int)\think\facade\Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),0);
+});
+$test('G13: native payment entry rejects bad total BEFORE credit mutation, not only before procurement',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200); $o=$r['data']['order_id'];
+        \think\facade\Db::name('order')->where('id',$o)->update(['amount'=>'0.01','amount_unpaid'=>'0.01']);
+        // Local fixture enables this gate for validation only. OrderTmpModel is asked for credit,
+        // the rejection must happen before our credit sentinel; no gateway/API is instantiated.
+        putenv('IPIPD_PURCHASE_WRITES_ENABLED=1');
+        $before=countsCartP(); $credit=\think\facade\Db::name('client')->where('id',7)->value('credit');
+        $payment=(new \app\common\model\OrderTmpModel())->pay(['id'=>$o,'gateway'=>'credit']);
+        eqP($payment['status'],400); eqP($payment['msg'],'IPIPD 订单快照、金额或接口状态不一致，请联系管理员核实后付款');
+        eqP(\think\facade\Db::name('order')->where('id',$o)->value('status'),'Unpaid');
+        eqP(\think\facade\Db::name('client')->where('id',7)->value('credit'),$credit); eqP(countsCartP(),$before);
+    } finally { putenv('IPIPD_PURCHASE_WRITES_ENABLED'); cartCleanupP(); }
+});
+$test('G14: pre-payment guard accepts a valid frozen bill and rejects missing snapshot or disabled procurement',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200); $o=$r['data']['order_id'];
+        eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400);
+        putenv('IPIPD_PURCHASE_WRITES_ENABLED=1');
+        eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o),null);
+        // Simulate corrupt association without deleting any record.
+        $h=$r['data']['host_ids'][0]; \think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->update(['host_id'=>99999999]);
+        try { eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400); }
+        finally { \think\facade\Db::name('module_ipipd_snapshot')->where('host_id',99999999)->update(['host_id'=>$h]); }
+        putenv('IPIPD_FULFILLMENT_ENABLED'); eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400);
+        eqP(\server\ipipd\logic\PurchaseRuntime::beforePay(99999999),null);
+    } finally { putenv('IPIPD_PURCHASE_WRITES_ENABLED'); cartCleanupP(); }
+});

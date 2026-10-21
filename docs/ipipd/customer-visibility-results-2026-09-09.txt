@@ -1,0 +1,25 @@
+{"account":"ipipd-purchase@example.invalid","path":"/host","http":200,"status":200,"count":1,"items":[{"id":19,"product_id":7,"product_name":"IPIPD SANDBOX TEST USACALLAX tiktok","status":"Pending"}],"check_passed":true}
+{"account":"ipipd-purchase@example.invalid","path":"/host?tab=using","http":200,"status":200,"count":1,"items":[{"id":19,"product_id":7,"product_name":"IPIPD SANDBOX TEST USACALLAX tiktok","status":"Pending"}],"check_passed":true}
+{"account":"ipipd-purchase@example.invalid","path":"/client/host","http":200,"status":200,"count":1,"items":[{"id":19,"product_id":7,"product_name":"IPIPD SANDBOX TEST USACALLAX tiktok","status":"Pending","type":"IPIPD 对接（开发预览，禁止销售）"}],"check_passed":true}
+{"account":"ipipd-purchase@example.invalid","path":"/host/19","http":200,"status":200,"data_keys":["host","self_defined_field"],"host":{"id":19,"product_id":7,"status":"Pending","product_name":"IPIPD SANDBOX TEST USACALLAX tiktok"},"check_passed":true}
+{"account":"ipipd-purchase@example.invalid","path":"/host/19/view","http":200,"status":200,"content":"<p>该产品尚未开放自动交付，请联系管理员。</p>","check_passed":true}
+{"account":"ipipd-purchase@example.invalid","path":"/ipipd/host/19/delivery","http":503,"status":503,"message":"履约功能尚未开放","check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/host","http":200,"status":200,"count":2,"items":[{"id":18,"product_id":6,"product_name":"IPIPD LOCAL HTTP TEST - NOT FOR SALE","status":"Unpaid"},{"id":17,"product_id":6,"product_name":"IPIPD LOCAL HTTP TEST - NOT FOR SALE","status":"Unpaid"}],"check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/host?tab=using","http":200,"status":200,"count":0,"items":[],"check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/client/host","http":200,"status":200,"count":2,"items":[{"id":18,"product_id":6,"product_name":"IPIPD LOCAL HTTP TEST - NOT FOR SALE","status":"Unpaid","type":"IPIPD 对接（开发预览，禁止销售）"},{"id":17,"product_id":6,"product_name":"IPIPD LOCAL HTTP TEST - NOT FOR SALE","status":"Unpaid","type":"IPIPD 对接（开发预览，禁止销售）"}],"check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/host/19","http":200,"status":200,"data_keys":["host","self_defined_field"],"host":[],"check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/host/19/view","http":200,"status":400,"message":"产品不存在","check_passed":true}
+{"account":"ipipd-local@example.invalid","path":"/ipipd/host/19/delivery","http":503,"status":503,"message":"履约功能尚未开放","check_passed":true}
+RESULT passed=12 failed=0; native local HTTP, procurement disabled
+PASS AW01 real native host module renders existing upstream order
+PASS AW02 authenticated operations contains upstream and external order numbers
+PASS AW03 no-store and safe fields; existing held state and single attempt preserved
+PASS AW04 unauthenticated access denied
+Local detail: http://127.0.0.1:18731/gkctlrjs/host_detail.htm?client_id=4&id=19
+RESULT passed=4 failed=0; local HTTP only; no procurement
+5.7.44	33571	STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION	STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+
+   Id ProcessName
+   -- -----------
+18080 mysqld
+20624 mysqld

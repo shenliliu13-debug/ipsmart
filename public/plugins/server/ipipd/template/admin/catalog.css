@@ -1,0 +1,21 @@
+#ipipd-catalog { padding:24px; background:#fff; color:#263244; line-height:1.6; }
+#ipipd-catalog h2 { margin:0 0 12px; }
+#ipipd-catalog .ipipd-warning { padding:12px; border-left:4px solid #c57912; background:#fff6df; }
+#ipipd-catalog fieldset { border:1px solid #d9e0e8; border-radius:6px; padding:18px; }
+#ipipd-catalog .ipipd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+#ipipd-catalog label { display:flex; flex-direction:column; gap:5px; }
+#ipipd-catalog input:not([type=checkbox]), #ipipd-catalog select { box-sizing:border-box; border:1px solid #aebbc9; border-radius:4px; min-height:36px; padding:6px 8px; width:100%; background:#fff; color:#263244; }
+#ipipd-catalog .ipipd-actions { display:flex; flex-wrap:wrap; gap:10px; margin:18px 0; }
+#ipipd-catalog button { padding:8px 14px; border:1px solid #9eafc2; border-radius:4px; background:#f5f8fc; color:#1c4677; cursor:pointer; }
+#ipipd-catalog button:disabled { opacity:.5; cursor:not-allowed; }
+#ipipd-catalog button:focus-visible, #ipipd-catalog input:focus-visible, #ipipd-catalog select:focus-visible { outline:3px solid #7db7ff; outline-offset:2px; }
+#ipipd-catalog .ipipd-table-wrap { overflow:auto; margin:16px 0; }
+#ipipd-catalog table { width:100%; border-collapse:collapse; min-width:620px; text-align:left; }
+#ipipd-catalog th, #ipipd-catalog td { padding:9px; border-bottom:1px solid #d9e0e8; vertical-align:top; }
+#ipipd-catalog th { background:#f3f6fa; }
+#ipipd-catalog .ipipd-select-all-label { flex-direction:row; align-items:center; gap:6px; white-space:nowrap; cursor:pointer; }
+#ipipd-catalog td:nth-child(2) { min-width:220px; }
+#ipipd-catalog .ipipd-name-note { display:block; margin-top:4px; color:#596b80; font-size:12px; }
+#ipipd-catalog td:nth-child(5) { min-width:120px; }
+#ipipd-catalog #ipipd-message { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:#eef5ff; border-left:4px solid #0052d9; }
+#ipipd-catalog #ipipd-stop { position:fixed; bottom:24px; right:32px; z-index:10; background:#fff4df; }

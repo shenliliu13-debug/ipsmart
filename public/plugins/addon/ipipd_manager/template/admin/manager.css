@@ -1,0 +1,12 @@
+#ipipd-manager{min-width:0;max-width:100%;background:#fff;border-radius:8px;color:#263244;font:14px/1.6 system-ui,sans-serif}
+#ipipd-manager .ipipd-manager-header{padding:24px 24px 0}
+#ipipd-manager h1{font-size:24px;margin:0 0 8px}
+#ipipd-manager nav{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+#ipipd-manager nav a{display:inline-block;padding:8px 12px;border:1px solid #ccd6e4;border-radius:5px;color:#0052d9;text-decoration:none;background:#f6f9fd}
+#ipipd-manager nav a:focus-visible{outline:3px solid #7db7ff}
+#ipipd-manager #ipipd-catalog{min-width:0;max-width:100%;box-sizing:border-box}
+#ipipd-manager #ipipd-catalog fieldset{min-width:0}
+#ipipd-manager #ipipd-catalog .ipipd-grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+#ipipd-manager #ipipd-catalog .ipipd-grid>*{min-width:0}
+#ipipd-manager #ipipd-catalog .ipipd-table-wrap{max-width:100%}
+@media(max-width:700px){#ipipd-manager .ipipd-manager-header{padding:16px 16px 0}#ipipd-manager #ipipd-catalog{padding:16px}}

@@ -1,0 +1,33 @@
+<?php
+use think\facade\Route;
+
+// Same-origin admin only. No reflected CORS and no public procurement endpoints.
+Route::group(DIR_ADMIN.'/v1/ipipd',function () {
+    $controller='\\server\\ipipd\\controller\\admin\\CatalogController@';
+    Route::get('options',$controller.'options');
+    Route::post('initialize',$controller.'initializeSchema');
+    Route::get('server/:server_id/dictionaries',$controller.'dictionaries');
+    Route::get('server/:server_id/directory',$controller.'directory');
+    Route::post('server/:server_id/preview',$controller.'preview');
+    Route::post('server/:server_id/import',$controller.'import');
+    Route::get('operations','\\server\\ipipd\\controller\\admin\\OperationsController@index');
+    Route::get('renewals','\\server\\ipipd\\controller\\admin\\OperationsController@renewals');
+    Route::get('expiry/hosts','\\server\\ipipd\\controller\\admin\\ExpiryController@index');
+    Route::get('expiry/host/:host_id','\\server\\ipipd\\controller\\admin\\ExpiryController@check');
+    Route::post('host/:host_id/recover','\\server\\ipipd\\controller\\admin\\OperationsController@recover');
+    Route::post('client_menu',$controller.'createClientMenu');
+    Route::post('server/:server_id/client_menu',$controller.'assignClientMenu');
+    Route::get('update/check','\\server\\ipipd\\controller\\admin\\UpdateController@check');
+    Route::post('update/apply','\\server\\ipipd\\controller\\admin\\UpdateController@apply');
+})->middleware(\app\http\middleware\CheckAdmin::class);
+
+// Native customer authentication plus server-side host ownership checks. No reflected CORS.
+Route::group('console/v1/ipipd',function () {
+    $controller='\\server\\ipipd\\controller\\home\\DeliveryController@';
+    Route::get('host/:host_id/delivery',$controller.'status');
+    Route::post('host/:host_id/credentials',$controller.'credentials');
+    $renew='\\server\\ipipd\\controller\\home\\RenewalController@';
+    Route::get('host/:host_id/renewals',$renew.'history');
+    Route::post('host/:host_id/renewals/quote',$renew.'quote');
+    Route::post('host/:host_id/renewals',$renew.'create');
+})->middleware(\app\http\middleware\CheckHome::class);

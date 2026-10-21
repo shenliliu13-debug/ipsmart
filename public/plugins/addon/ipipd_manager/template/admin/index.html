@@ -1,0 +1,39 @@
+<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css" />
+<div id="content">
+  <div id="ipipd-manager">
+    <header class="ipipd-manager-header">
+      <h1>IPIPD 上游管理</h1>
+      <p>配置上游接口 → 查询目录 → 选择商品分组与客户栏目 → 导入隐藏商品</p>
+      <nav aria-label="IPIPD 管理快捷入口">
+        <a href="/{$template_catalog}/server.htm">新增 / 编辑接口（原生）</a>
+        <a href="/{$template_catalog}/product.htm">查看商品与分组（原生）</a>
+        <a href="index.htm">刷新接口与分组列表</a>
+      </nav>
+      <p>接口配置沿用 IDCsmart：模块选择 IPIPD，用户名填 AppId、密码填 AppSecret。完成配置后点击左侧“IPIPD 上游管理”返回这里。无需先创建一个商品才能导入。</p>
+      <section id="ipipd-updater" style="margin-top:16px;padding:16px;border:1px solid #d9e2f0;border-radius:6px;background:#f8fbff">
+        <strong>IPIPD 模块升级</strong>
+        <p id="ipipd-update-status">点击检查 GitHub 私有仓库是否有新版本。</p>
+        <button id="ipipd-update-check" type="button">检查更新</button>
+        <button id="ipipd-update-apply" type="button" disabled>升级模块</button>
+      </section>
+    </header>
+    <p>开通结果同步：请在客户的产品详情 → 产品操作 → 点击“拉取”。仅查询已有上游订单，不会重新采购。已交付产品的时间差异请在下方检测，不会直接覆盖。</p>
+    {include file="../public/plugins/server/ipipd/template/admin/expiry.html" /}
+    {include file="../public/plugins/server/ipipd/template/admin/catalog.html" /}
+  </div>
+</div>
+<script>
+(function(){
+  var status=document.getElementById('ipipd-update-status'), check=document.getElementById('ipipd-update-check'), apply=document.getElementById('ipipd-update-apply'), pending=null;
+  function call(method,path){
+    var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
+    var jwt=window.localStorage ? window.localStorage.getItem('backJwt') : '';
+    if(jwt) headers.Authorization='Bearer '+jwt;
+    return fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/'+path,{method:method,headers:headers,credentials:'same-origin'}).then(function(r){
+      return r.json().catch(function(){return {status:r.status,msg:'后台响应无效（HTTP '+r.status+'）'};});
+    });
+  }
+  check.addEventListener('click',function(){check.disabled=true;status.textContent='正在检查 GitHub Release…';call('GET','update/check').then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;});});
+  apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录，确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
+})();
+</script>

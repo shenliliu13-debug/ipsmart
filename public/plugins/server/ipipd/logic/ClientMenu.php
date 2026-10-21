@@ -1,0 +1,97 @@
+<?php
+namespace server\ipipd\logic;
+use think\facade\Db;
+
+/** Native cross-module navigation. No core rewrites, upstream calls or publication changes. */
+class ClientMenu
+{
+    public static function eligible(array $menu)
+    {
+        return ($menu['type'] ?? '')==='home' && ($menu['menu_type'] ?? '')==='module'
+            && (int)($menu['is_cross_module'] ?? 0)===1
+            && in_array('ipipd',explode(',', $menu['module'] ?? ''),true);
+    }
+    public static function options()
+    {
+        $rows=Db::name('menu')->where('type','home')->order('order','asc')->select()->toArray();
+        $out=[];
+        foreach ($rows as $row) {
+            if (self::eligible($row)) { $out[]=['id'=>(int)$row['id'],'name'=>$row['name'],'parent_id'=>(int)$row['parent_id']]; }
+        }
+        return $out;
+    }
+    public static function mappedProducts()
+    {
+        $prefix=Db::connect()->getConfig('prefix');
+        if (!Db::query('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?',[$prefix.'module_ipipd_product'])) { return []; }
+        return Db::name('module_ipipd_product')->alias('m')->join('product p','p.id=m.product_id')
+            ->field('m.product_id,m.server_id,p.name')->select()->toArray();
+    }
+    public static function create($name)
+    {
+        $name=\server\ipipd\lib\CatalogRules::name($name);
+        return Db::transaction(function () use ($name) {
+            // Lock existing home menu rows in a stable order; never replace the whole menu tree.
+            $rows=Db::name('menu')->where('type','home')->order('id')->lock(true)->select()->toArray();
+            foreach ($rows as $row) {
+                if ($row['name']===$name) {
+                    if (!self::eligible($row)) { throw new \DomainException('同名栏目不是支持 IPIPD 的跨模块栏目，请更换名称'); }
+                    return ['id'=>(int)$row['id'],'name'=>$name,'created'=>false];
+                }
+            }
+            $order=0; foreach ($rows as $row) { $order=max($order,(int)$row['order']+1); }
+            $id=Db::name('menu')->insertGetId(['type'=>'home','menu_type'=>'module','name'=>$name,'language'=>'{}',
+                'module'=>'ipipd','product_id'=>'[]','res_module'=>'[]','parent_id'=>0,'order'=>$order,
+                'is_cross_module'=>1,'select_field'=>'product_name,billing_cycle,status,notes',
+                'show_quick_order'=>0,'create_time'=>time()]);
+            active_log('IPIPD 创建客户中心跨模块栏目 #'.$id,'product',0);
+            return ['id'=>(int)$id,'name'=>$name,'created'=>true];
+        });
+    }
+    public static function attach($serverId,array $productIds,$menuId)
+    {
+        if (!$productIds || count($productIds)>100 || $menuId<=0) { throw new \InvalidArgumentException('请选择客户中心栏目和商品'); }
+        $productIds=array_values(array_unique(array_map('intval',$productIds))); sort($productIds);
+        return Db::transaction(function () use ($serverId,$productIds,$menuId) {
+            $server=Db::name('server')->where('id',$serverId)->lock(true)->find();
+            if (!$server || $server['module']!=='ipipd') { throw new \DomainException('上游接口已变更，请核实'); }
+            $rows=Db::name('menu')->where('type','home')->order('id')->lock(true)->select()->toArray();
+            $target=null;
+            foreach ($rows as $row) { if ((int)$row['id']===$menuId) { $target=$row; } }
+            if (!$target || !self::eligible($target)) { throw new \DomainException('请选择支持 IPIPD 的客户中心跨模块栏目'); }
+            foreach ($productIds as $id) {
+                $mapping=Db::name('module_ipipd_product')->where('product_id',$id)->where('server_id',$serverId)->find();
+                $product=Db::name('product')->where('id',$id)->find();
+                if (!$mapping || !$product || $product['type']!=='server' || (int)$product['rel_id']!==$serverId) {
+                    throw new \DomainException('所选商品不是该 IPIPD 接口的有效映射');
+                }
+            }
+            foreach ($rows as $row) {
+                if ((int)$row['id']===$menuId || !in_array($row['menu_type'],['module','res_module'],true)) { continue; }
+                $ids=json_decode($row['product_id'],true);
+                if (is_array($ids) && array_intersect($productIds,array_map('intval',$ids))) {
+                    throw new \DomainException('商品已关联其他栏目，请在系统导航管理中明确调整，导入不会自动移动');
+                }
+                if (empty($ids) && in_array('ipipd',explode(',',$row['module']),true)) {
+                    throw new \DomainException('其他栏目已按 IPIPD 模块展示全部商品，请先在导航管理中明确划分');
+                }
+            }
+            $existing=json_decode($target['product_id'],true);
+            if (!is_array($existing)) { throw new \DomainException('目标栏目商品关联格式错误，请在导航管理中修正'); }
+            // An empty native product list means all products of the selected modules. Preserve
+            // that meaning when narrowing the target to explicit IDs, including other modules.
+            if (!$existing) {
+                $modules=array_filter(explode(',',$target['module']));
+                $existing=Db::name('product')->alias('p')->leftJoin('server s',"p.type='server' AND p.rel_id=s.id")
+                    ->leftJoin('server ss',"p.type='server_group' AND p.rel_id=ss.server_group_id")
+                    ->whereIn('s.module|ss.module',$modules)->column('p.id');
+                $res=json_decode($target['res_module'],true) ?: [];
+                if ($res) { $existing=array_merge($existing,Db::name('upstream_product')->whereIn('res_module',$res)->column('product_id')); }
+            }
+            $merged=array_values(array_unique(array_merge(array_map('intval',$existing),$productIds))); sort($merged);
+            Db::name('menu')->where('id',$menuId)->update(['product_id'=>json_encode($merged)]);
+            active_log('IPIPD 客户中心栏目 #'.$menuId.' 关联商品 '.implode(',',$productIds),'product',0);
+            return ['menu_id'=>$menuId,'product_ids'=>$productIds,'url'=>'crossModule.htm?m='.$menuId];
+        });
+    }
+}

@@ -1,0 +1,62 @@
+# Runtime configuration and secrets
+.env
+.env.*
+*.env
+config.php
+config/
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+credentials*
+secrets*
+token*
+password*
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.bak
+*.backup
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# Logs and runtime files
+*.log
+logs/
+runtime/
+cache/
+tmp/
+temp/
+*.pid
+*.lock
+
+# Site dependencies and installed code
+vendor/
+node_modules/
+
+# Local validation state and private keys
+*.dpapi.xml
+*-run.log
+server-*-out.log
+server-*-error.log
+
+# IDE and operating system files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local release artifacts
+release/
+dist/

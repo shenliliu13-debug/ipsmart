@@ -1,0 +1,125 @@
+Final local regression 2026-09-08. PHP 7.3.33 / MySQL 5.7.44; 107 checks passed.
+All upstream procurement and UI API responses are fixtures; no live POST, deployment, payment or message sending.
+
+PHP 7.3.33; MySQL 5.7.44; ipipd_validation_20260908_135811_ec5efc; real PurchaseService/ORM, NO HTTP
+PASS F01: unpaid order cannot enqueue purchase
+PASS F02: forged client or item ownership cannot enqueue
+PASS F03: purchase snapshot survives later catalog edits
+PASS F04: accepted purchase stays Pending; only lookup activates and encrypts credentials
+PASS F05: repeated payment never resubmits; ambiguous native Pending regression is held for review
+PASS F06: lost create response survives service restart and reconciles WITHOUT resubmission
+PASS F07: crashed submitting claim is queried, never reset to ready
+PASS F08: missing order remains unknown then reaches bounded manual review
+PASS F09-external: inconsistent authoritative result cannot deliver
+PASS F09-days: inconsistent authoritative result cannot deliver
+PASS F09-currency: inconsistent authoritative result cannot deliver
+PASS F09-multiple: inconsistent authoritative result cannot deliver
+PASS F09-location: inconsistent authoritative result cannot deliver
+PASS F09-autoRenew: inconsistent authoritative result cannot deliver
+PASS F09-seconds: inconsistent authoritative result cannot deliver
+PASS F10: confirmed upstream failure creates no delivery or success event
+PASS F11: cross-client access, unauthenticated reveal and ciphertext swapping fail closed
+PASS F12: outbox insertion failure rolls back delivery, host activation and terminal state
+PASS F13: revoked lease fences a stale lookup completion
+PASS F14: write gate and failed preflight do not consume the durable purchase claim
+PASS F15: refunded payment is rechecked before procurement
+PASS F16: two PHP worker processes can send only ONE non-idempotent fake purchase
+PASS F17: POST signs exactly the transmitted JSON bytes and uses quantity ONE
+PASS F18: default API write gate blocks transport; ambiguous pagination is rejected
+PASS F19: notification queue acknowledgment is dispatched once; ambiguous failure is not retried
+PASS F20: default runtime and registered hooks are inert before deployment opt-in
+PASS F21: REAL native processPaidOrder reaches service; replay cannot silently unsuspend a delivered host
+PASS F22: REAL ThinkPHP BeforeUpdate event prevents native replay reset BEFORE Active/Suspended is lost
+PASS F23: native cart quote trusts database prices, exact days, single quantity and default closed gate
+PASS F24: native TaskWaitModel rejects unsupported IPIPD tasks before queue insertion
+PASS F25: real native email/SMS queue receipts and client opt-out; never run sender
+PASS F26: native multi-channel queue failure rolls back both task and wait rows
+PASS F27: unverified independent notification queue fails closed
+PURCHASE RESULT passed=33 failed=0; fake procurement only; no production configuration or secrets loaded.
+PHP 7.3.33; MySQL 5.7.44; database ipipd_validation_20260908_135812_c59488
+Real ThinkCatalogRepository, ORM, ProductModel and native table DDL; mock HTTP/config/hooks/cache/audit.
+PASS D01: module schema is InnoDB, repeat installation preserves data
+PASS D02: preview persists token hash but creates no product
+PASS D03: actual native model creates hidden zero-stock nonautomatic product and notice link
+PASS D04: exact repeat import is idempotent; changed intent rejected
+PASS D05: new preview preserves existing manual retail price and name
+PASS D06: failure after second native model edit rolls back BOTH products, notice links, mappings and token
+PASS D07: disabled upstream server rejects import without creating products
+PASS D08: FOR UPDATE holds a real row lock against an independent connection
+PASS D09: two PHP processes using SAME token create only one native product
+PASS D10: two PHP processes using DIFFERENT tokens preserve one resource mapping
+PASS D11: overlong native product name is rejected before creating records
+PASS D12: detached native product mapping fails closed instead of duplicating product
+MYSQL RESULT passed=12 failed=0; isolated fixture database retained; no site changes or real upstream writes.
+
+PASS M30: product name fits native varchar(100) without SQL truncation
+PASS M01: official HTTPS origin allowlist rejects SSRF, credentials, port and redirects as origins
+PASS M02: header injection and empty secrets rejected
+PASS M03: GET signature excludes query and has empty body
+PASS M04: production nonce is fresh UUID v4 for every read
+PASS M05: HTTP 200 with failed business envelope is not success
+PASS M06: invalid JSON, oversized response, wrong types and HTTP redirect rejected
+PASS M07: transport and upstream errors do not expose payload secrets
+PASS M08: account result omits private contact and balance payload
+PASS M09: country/city XOR and ISP validation
+PASS M10: actual business type, ISP and tag retained in normalized identity
+PASS M11: malformed, duplicate and mismatched upstream rows fail closed
+PASS M12: zero stock and inactive resources excluded
+PASS M13: decimal prices exact and invalid/free/unsupported cycles rejected
+PASS M14: HTML, invalid UTF-8 and control characters rejected in product name
+PASS M15: preview creates no products and stores no API secret
+PASS M16: selected row imported once and bound to server-held resource
+PASS M17: exact repeated submission returns recorded result
+PASS M18: consumed preview cannot be reused with changed pricing
+PASS M19: new preview of same resource preserves operator edits
+PASS M20: expired preview cannot create products
+PASS M21: preview bound to administrator and server
+PASS M22: changing AppId invalidates preview
+PASS M23: unselected or fabricated resource key cannot be imported
+PASS M24: duplicate selection rejected before mutation
+PASS M25: midway platform failure rolls back products, mapping and token consumption
+PASS M26: every lifecycle and cart entry is explicitly closed in v0.1
+PASS M27: no generic write request exposed by API client
+PASS M28: existing resource can be preserved without entering dummy prices
+PASS M29: preserve flag cannot bypass required prices for a new resource
+MODULE RESULT passed=30 failed=0; mock transport and in-memory repository, no live API/database
+PHP 7.3.33; isolated method fixtures, NOT a deployed-site test
+PASS N01: module 202 is rejected as 400
+PASS N02: accepted-only 200 prematurely activates and notifies
+PASS N03: async 202 marks native host Failed
+PASS N04: before_host_create return cannot defer native creation
+PASS N05: generic submodule success/200/202 conversion
+PASS N06: native renewal commits expiry and notice before upstream failure
+PASS N07: auto_setup=0 leaves Pending without host_create task
+PASS N08: auto_setup=1 DOES enqueue native host_create
+PASS N09: replaying hostOrderHandle regresses Active to Pending
+PASS N10: confirmed finalization can restore upstream expiry via success hook
+PASS N11: createOrderBase retains custom renewal item identity
+PASS N12: custom paid item reaches order_paid without changing expiry
+PASS N13: unpaid order does not reach order_paid
+PASS P01: unpaid and wrong-client events cannot enqueue procurement
+PASS P02: repeated paid events and submissions cause one upstream call
+PASS P03: lost response is reconciled without repeating purchase
+PASS P04: one missing lookup is not failure; repeated missing needs review
+PASS P05: fake callback hint cannot override upstream processing
+PASS P06: duplicate and late events cannot repeat delivery or regress expiry
+PASS P07: full paid-flow status regression repaired without another delivery event
+PASS P08: confirmed failed renewal leaves expiry and success events unchanged
+PASS P09: distinct paid renewal items each run once; uncertain renewal waits
+PASS P10: mismatched authoritative order enters manual review
+PASS P11: operation snapshot survives later billing record edits
+PASS P12: two PHP processes compete for one durable claim; restart cannot resend
+PASS S00: inspected core source hashes unchanged during run
+RESULT passed=26 failed=0
+SOURCE_SHA256 {"app/common/logic/ModuleLogic.php":"0422f345107fad26f5c709e627323632132fd588e1a02d2e9416728e5b9ad3c9","app/common/model/HostModel.php":"4a98cb384171b9f4d51cd4645e0b658f1516e33d426fce710b3f8d324e215c33","app/common/model/OrderModel.php":"3a38137fc83a40b557f8f0c8178c4757a2e1e7fb76bf9895a2c1462ef97a19df","app/home/model/CartModel.php":"394d0bb5e5b1ffda1030df441bf27b17d3165273380bebb39f646bced0b8e58e","public/plugins/addon/idcsmart_renew/model/IdcsmartRenewModel.php":"823a2bfcae8527d70c455a91f63b770c5a659d8c1cf637e999d7b14fcb241f51","public/plugins/server/idcsmart_common/logic/ProvisionLogic.php":"ffee0818017f4b8c56f979b544bddb7e7bb6e274e5a41c48f70f4bb76d8b4572","app/event/AppInit.php":"1316d2c36b0b64c9044e142d292148d74f321c9bc53145313d07c24549f34084"}
+PASS U01: status never requests credentials; reveal uses explicit POST and safely treats values as text
+PASS U02: hidden page ignores a late credential response
+PASS U03: refresh invalidates pending reveal and non-active delivery stays masked
+PASS U04: response for another host fails closed
+PASS U05: latest cycle quote wins; add-cart payload contains no browser price or upstream identity
+PASS U06: unsupported discounts and uncertain add replies prevent blind repeat
+UI RESULT passed=6 failed=0; mocked DOM/API, no network, not full Web acceptance.
+
+LINT PASS PHP=33 JS=5
+
+Browser fixture: delivery masked by default, reveal/hide verified; order 30->60 day quote and simulated add-cart verified; no console errors.

@@ -1,0 +1,43 @@
+<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261012-summary-v2" />
+<section id="ipipd-catalog" data-server-id="{$ipipd_server_id|default=0}">
+  <h2>IPIPD · 资源导入</h2>
+  <p class="ipipd-warning">开发预览版：可查询资源、导入隐藏商品，不开放销售。目录导入不会采购或交付资源，续费尚未开放。本页仅超级管理员可用。</p>
+  <p>先在系统“接口管理”新增 IPIPD 接口：地址填写官方 API 地址，用户名填写 AppId，密码填写 AppSecret。不要把密钥填入本页。导入不会给上游下单或预留库存。</p>
+  <fieldset id="ipipd-fields">
+    <legend>接口与查询条件</legend>
+    <div class="ipipd-grid">
+      <label>上游接口<select id="ipipd-server"><option value="">请选择接口</option></select></label>
+      <label>导入到二级商品分组<select id="ipipd-group"><option value="">请选择分组</option></select></label>
+      <label>客户中心展示栏目（导入时必选）<select id="ipipd-menu"><option value="">请选择栏目</option></select></label>
+      <label>新栏目名称<input id="ipipd-menu-name" value="IPIPD 代理" maxlength="100" /></label>
+      <label>有库存国家 / 地区<select id="ipipd-country" disabled><option value="">选择接口后自动加载</option></select></label>
+      <label>有库存城市（可选）<select id="ipipd-city" disabled><option value="">选择接口后自动加载</option></select></label>
+      <label>ISP 类型<select id="ipipd-isp"><option value="2">原生</option><option value="1">广播</option><option value="">全部线路类型</option></select></label>
+      <label>渠道标签<select id="ipipd-tag"><option value="NONE">普通</option></select></label>
+    </div>
+    <div class="ipipd-actions">
+      <button id="ipipd-dictionaries" type="button">刷新可用地区</button>
+      <button id="ipipd-preview" type="button">查询并预览资源</button>
+      <button id="ipipd-initialize" type="button">初始化 / 补建模块表</button>
+      <button id="ipipd-create-menu" type="button">新建客户中心跨模块栏目</button>
+    </div>
+    <p id="ipipd-directory-summary">选择接口后自动获取上游有库存地区摘要，不逐国扫描、不生成商品预览。</p>
+    <p>先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。地区摘要仅用于选择位置；实际可下单库存和业务参数以预览接口为准，不使用摘要中的线路或网段拼接下单参数。库存不预留，导入不会采购。</p>
+    <p id="ipipd-message" role="status" aria-live="polite">正在加载接口与商品分组…</p>
+    <p>这里只查询和导入资源，不设置售价。新商品使用 30 天周期；导入后进入“商品管理 → 对应商品 → 基本信息”，修改原生“起售价”作为该商品的购买及续费价格。新商品默认隐藏、零库存、售价为零，不可购买。原生基本信息没有多周期价格编辑器，本页也不另建一套。预览有效期 10 分钟，每批最多导入 100 项。</p>
+    <div class="ipipd-table-wrap">
+      <table><thead><tr><th><label class="ipipd-select-all-label"><input id="ipipd-select-all" type="checkbox" aria-label="全选当前结果" disabled /> 全选</label></th><th>本地商品名称</th><th>资源组合</th><th>库存快照</th><th>商品配置</th></tr></thead><tbody id="ipipd-rows"></tbody></table>
+    </div>
+    <p id="ipipd-selection-summary" role="status" aria-live="polite"></p>
+    <button id="ipipd-import" type="button" disabled>确认导入为隐藏商品</button>
+    <div id="ipipd-imported-products" aria-live="polite"></div>
+    <p>重复资源保留已有商品的名称、原生价格、分组和显隐状态，不覆盖人工编辑。更换接口、ISP 或标签会重新获取可用地区摘要；更换国家或城市会清除旧预览，点击查询后才读取详细资源。全选只操作已完成的资源预览。</p>
+    <p>后台商品分组与客户中心左侧栏目分别配置。这里只列出支持 IPIPD 的原生跨模块栏目；可在系统导航管理中自定义栏目名称、模块和商品范围。隐藏商品不会开放购买，但已购产品仍可在对应栏目查看。</p>
+    <p>原生规则：栏目未指定商品范围时，显示所选模块的全部已购产品（仍按客户隔离）。新建 IPIPD 栏目也遵循此规则；划分多个栏目时，请先在系统导航管理中明确各栏目的商品范围。</p>
+    <label>给已导入商品补充栏目关联（可多选）<select id="ipipd-existing-products" multiple size="4"></select></label>
+    <button id="ipipd-assign-menu" type="button">将所选已有商品关联到所选栏目</button>
+    <p>补关联不会改价、改商品分组、开售或采购。已属于其他栏目的商品不会被自动移动。</p>
+  </fieldset>
+  <button id="ipipd-stop" type="button" hidden>停止查询</button>
+</section>
+<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261012-summary-v2"></script>

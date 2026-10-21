@@ -1,0 +1,109 @@
+{
+    "scope": "real sandbox GET through local HTTP; hidden import only; no procurement/payment",
+    "checks": [
+        {
+            "name": "S01 exact local database and debug disabled",
+            "passed": true
+        },
+        {
+            "name": "S02 actual native administrator login",
+            "passed": true
+        },
+        {
+            "name": "S03 native module options available",
+            "passed": true
+        },
+        {
+            "name": "S04 dedicated sandbox credentials stored through native encryption",
+            "passed": true
+        },
+        {
+            "name": "S05 real account GET succeeds with stored credentials",
+            "passed": true
+        },
+        {
+            "name": "S06 real tags and business types returned",
+            "passed": true
+        },
+        {
+            "name": "S07 real inventory preview creates no local products",
+            "passed": true
+        },
+        {
+            "name": "S08 ordinary second-level group available",
+            "passed": true
+        },
+        {
+            "name": "S09 REAL inventory imported via native HTTP product workflow",
+            "passed": true
+        },
+        {
+            "name": "S10 imported product 7 remains hidden zero-stock and nonautomatic",
+            "passed": true
+        },
+        {
+            "name": "S10 imported product 8 remains hidden zero-stock and nonautomatic",
+            "passed": true
+        },
+        {
+            "name": "S11 exact repeated import returns same products",
+            "passed": true
+        },
+        {
+            "name": "S12 order host transaction procurement and delivery counts unchanged",
+            "passed": true
+        },
+        {
+            "name": "S13 no plaintext secret in local runtime sessions or logs",
+            "passed": true
+        }
+    ],
+    "server_id": 7,
+    "dictionary_counts": {
+        "tags": 4,
+        "business_types": 23
+    },
+    "query": {
+        "countryCode": "USA",
+        "ispType": 2,
+        "tag": "NONE"
+    },
+    "returned_in_stock_rows": 2,
+    "currency_code": "CNY",
+    "test_retail_prices": {
+        "30": "20.00",
+        "60": "38.00",
+        "90": "54.00"
+    },
+    "products": [
+        {
+            "id": 7,
+            "name": "IPIPD SANDBOX TEST USACALLAX tiktok",
+            "action": "created_hidden",
+            "resource": {
+                "countryCode": "USA",
+                "cityCode": "USACALLAX",
+                "businessType": "tiktok",
+                "ispType": 2,
+                "tag": "NONE"
+            },
+            "upstream_inventory_snapshot": 999,
+            "hidden": true
+        },
+        {
+            "id": 8,
+            "name": "IPIPD SANDBOX TEST USANYSNYC tiktok",
+            "action": "created_hidden",
+            "resource": {
+                "countryCode": "USA",
+                "cityCode": "USANYSNYC",
+                "businessType": "tiktok",
+                "ispType": 2,
+                "tag": "NONE"
+            },
+            "upstream_inventory_snapshot": 999,
+            "hidden": true
+        }
+    ],
+    "passed": true
+}
