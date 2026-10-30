@@ -1,0 +1,22 @@
+#ipipd-order{max-width:920px;padding:24px;border:1px solid #dce3eb;border-radius:12px;background:#fff;color:#233044;font:15px/1.6 system-ui,sans-serif}
+#ipipd-order h2{margin:0 0 12px;font-size:22px}
+#ipipd-order .ipipd-resource-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0}
+#ipipd-order .ipipd-resource-summary div{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid #dce3eb;border-radius:8px;background:#f7f9fc}
+#ipipd-order .ipipd-resource-summary span{color:#596579;font-size:13px}
+#ipipd-order .ipipd-resource-summary strong{font-size:16px;color:#233044}
+#ipipd-order fieldset{border:1px solid #dce3eb;border-radius:8px;padding:16px;margin:18px 0}
+#ipipd-order .ipipd-choice-field{display:block;margin:16px 0;font-weight:600}
+#ipipd-order .ipipd-choice-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:8px}
+#ipipd-order .ipipd-choice{display:flex;align-items:center;gap:8px;min-height:54px;box-sizing:border-box;padding:10px 12px;border:1px solid #c8d3e0;border-radius:8px;background:#fff;color:#233044;font-weight:400;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+#ipipd-order .ipipd-choice:hover{border-color:#2864d7;background:#f7faff}
+#ipipd-order .ipipd-choice.is-selected{border-color:#1458d9;background:#eaf1ff;box-shadow:0 0 0 1px #1458d9 inset}
+#ipipd-order .ipipd-choice input{width:16px;height:16px;flex:0 0 auto;margin:0;accent-color:#1458d9}
+#ipipd-order .ipipd-choice-text{display:flex;flex-direction:column;line-height:1.35}
+#ipipd-order .ipipd-choice-name{font-weight:600}
+#ipipd-order .ipipd-choice-stock{color:#596579;font-size:13px}
+#ipipd-order .ipipd-choice-grid[aria-disabled="true"]{opacity:.62}
+#ipipd-order .ipipd-choice-grid[aria-disabled="true"] .ipipd-choice{cursor:default}
+#ipipd-order .ipipd-choice-loading{display:block;padding:10px 12px;color:#596579;font-weight:400}
+#ipipd-order button{padding:8px 14px;border:1px solid #2864d7;border-radius:6px;background:#1458d9;color:#fff;cursor:pointer}
+#ipipd-order button:disabled{opacity:.5;cursor:default}
+#ipipd-order a{display:inline-block;margin-left:10px}

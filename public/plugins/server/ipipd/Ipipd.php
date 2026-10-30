@@ -68,7 +68,11 @@ class Ipipd
     public function cartCalculatePrice($params)
     {
         try { return ['status'=>200,'msg'=>'报价成功','data'=>(new \server\ipipd\logic\CartQuote())->calculate($params)]; }
-        catch (\Throwable $e) { return ['status'=>400,'msg'=>'IPIPD 商品未开放，或周期、数量、接口与计费配置不满足购买条件']; }
+        catch (\Throwable $e) {
+            $message=preg_replace('/[\x00-\x1f\x7f]/',' ', (string)$e->getMessage());
+            error_log('IPIPD quote rejected: '.substr($message,0,240));
+            return ['status'=>400,'msg'=>'IPIPD 商品未开放，或周期、数量、接口与计费配置不满足购买条件'];
+        }
     }
     /**
      * Native admin "开通" retry. Only an upstream order already confirmed as
@@ -122,7 +126,7 @@ class Ipipd
     public function afterSettle($params)
     {
         if (!\server\ipipd\logic\CartQuote::enabled()) { return $this->blocked(); }
-        \server\ipipd\logic\PurchaseRuntime::created((int)($params['host_id'] ?? 0));
+        \server\ipipd\logic\PurchaseRuntime::created((int)($params['host_id'] ?? 0),(array)($params['custom'] ?? []));
         return ['status'=>200,'msg'=>'已保存付款前快照'];
     }
     public function changePackage($params) { return $this->blocked(); }
@@ -133,7 +137,9 @@ class Ipipd
     public function durationPrice($params) { return $this->blocked(); }
     public function clientProductConfigOption($params)
     {
-        if (!\server\ipipd\logic\CartQuote::enabled()) { return '<p>IPIPD 开发预览版，暂未开放购买。</p>'; }
-        return ['template'=>'template/client/order.html','vars'=>['ipipd_product_id'=>(int)($params['product']['id'] ?? 0)]];
+        $productId=(int)($params['product']['id'] ?? 0);
+        \server\ipipd\logic\StockSync::refreshProduct($productId);
+        return ['template'=>'template/client/order.html','vars'=>['ipipd_product_id'=>$productId,
+            'ipipd_sales_enabled'=>\server\ipipd\logic\CartQuote::enabled() ? 1 : 0]];
     }
 }

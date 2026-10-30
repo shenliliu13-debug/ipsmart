@@ -13,12 +13,22 @@
     <button type="button" id="ipipd-delivery-refresh">刷新状态</button>
     <button type="button" id="ipipd-delivery-reveal" disabled>显示账号密码</button>
     <button type="button" id="ipipd-delivery-hide" disabled>隐藏账号密码</button>
+    <button type="button" id="ipipd-delivery-reset" class="ipipd-danger" disabled>重置账号密码</button>
   </div>
+  <div id="ipipd-delivery-reset-confirm" class="ipipd-reset-confirm" role="alertdialog" aria-labelledby="ipipd-delivery-reset-confirm-title" hidden>
+    <strong id="ipipd-delivery-reset-confirm-title">确认重置连接账号密码？</strong>
+    <p>上游连接账号和密码会立即更换，当前显示和本产品保存的旧连接信息将失效。</p>
+    <div class="ipipd-actions">
+      <button type="button" id="ipipd-delivery-reset-confirm-submit" class="ipipd-danger">确认重置</button>
+      <button type="button" id="ipipd-delivery-reset-cancel">取消</button>
+    </div>
+  </div>
+  <p id="ipipd-delivery-reset-info" class="ipipd-help" hidden></p>
   <div id="ipipd-delivery-secret" hidden>
     <label>连接账号<input id="ipipd-delivery-user" readonly autocomplete="off" spellcheck="false" /></label>
     <label>连接密码<input id="ipipd-delivery-password" readonly autocomplete="off" spellcheck="false" /></label>
   </div>
-  <p class="ipipd-help">账号密码仅按需读取，60 秒后或切换页面时隐藏。请妥善保管，不要发送到工单或聊天中。手动续费以独立入口的开放状态为准；暂停和更换 IP 暂未开放。</p>
+  <p class="ipipd-help">账号密码仅按需读取，60 秒后或切换页面时隐藏。请妥善保管，不要发送到工单或聊天中。重置会立即更换上游连接账号和密码，并同步更新本产品已加密的交付记录；重置期间请勿重复操作。</p>
 </section>
-<script src="/plugins/server/ipipd/template/client/delivery.js"></script>
+<script defer src="/plugins/server/ipipd/template/client/delivery.js?v=20261030-reset2"></script>
 {include file="../public/plugins/server/ipipd/template/client/renewal.html" /}

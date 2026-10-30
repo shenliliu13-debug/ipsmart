@@ -8,10 +8,11 @@ class ApiClient
     private $appId;
     private $secret;
     private $transport;
+    private $postTransport;
     private $clock;
     private $nonce;
 
-    public function __construct($url, $appId, $secret, callable $transport = null, callable $clock = null, callable $nonce = null)
+    public function __construct($url, $appId, $secret, callable $transport = null, callable $clock = null, callable $nonce = null, callable $postTransport = null)
     {
         $url = rtrim((string)$url, '/');
         if (!in_array($url, ['https://api.ipipd.com', 'https://api-sandbox.ipipd.com'], true)) {
@@ -27,6 +28,7 @@ class ApiClient
         $this->appId = $appId;
         $this->secret = $secret;
         $this->transport = $transport ?: [self::class, 'curlGet'];
+        $this->postTransport = $postTransport ?: [self::class, 'curlPost'];
         $this->clock = $clock ?: function () { return time(); };
         $this->nonce = $nonce ?: function () {
             $bytes = random_bytes(16);
@@ -70,6 +72,39 @@ class ApiClient
         return $this->listData('/openapi/v2/static/locations/available', CatalogRules::query($query));
     }
 
+    /**
+     * Read-only line inventory. This is the documented line/cidr catalogue;
+     * it never creates an upstream order. A product must keep the returned
+     * business/tag/ISP identity when it later submits a purchase.
+     */
+    public function lines(array $query)
+    {
+        $body = [];
+        foreach (['countryCode','cityCode'] as $field) {
+            if (($query[$field] ?? '') !== '') $body[$field] = CatalogRules::code($query[$field]);
+        }
+        if (($body['countryCode'] ?? '') === '' && ($body['cityCode'] ?? '') === '') {
+            throw new \InvalidArgumentException('线路查询必须指定国家或城市');
+        }
+        if (($query['businessType'] ?? '') !== '') $body['businessType'] = CatalogRules::code($query['businessType']);
+        if (($query['tag'] ?? '') !== '') $body['tag'] = CatalogRules::code($query['tag']);
+        if (!in_array($query['ispType'] ?? null, [1,2,'1','2'], true)) throw new \InvalidArgumentException('无效 ISP 类型');
+        $body['ispType'] = (int)$query['ispType'];
+        $body['current'] = isset($query['current']) ? (int)$query['current'] : 0;
+        $body['size'] = isset($query['size']) ? (int)$query['size'] : 100;
+        if ($body['current'] < 0 || $body['current'] > 100000 || $body['size'] < 1 || $body['size'] > 100) {
+            throw new \InvalidArgumentException('线路分页参数无效');
+        }
+        $data = $this->post('/openapi/v2/static/lines', $body);
+        if (!is_array($data) || !is_int($data['current'] ?? null) || !is_int($data['size'] ?? null) ||
+            !is_int($data['total'] ?? null) || $data['current'] !== $body['current'] ||
+            $data['size'] !== $body['size'] || $data['total'] < 0 || $data['total'] > 10000 ||
+            !is_array($data['records'] ?? null) || count($data['records']) > $body['size']) {
+            throw new \DomainException('IPIPD 线路列表格式异常或超过安全上限');
+        }
+        return $data;
+    }
+
     private function listData($path, array $query = [], $limit = 1000)
     {
         $data = $this->get($path, $query);
@@ -103,6 +138,32 @@ class ApiClient
             ($json['success'] ?? null) !== true || ($json['code'] ?? null) !== 'SUCCESS' || !array_key_exists('data', $json)) {
             // Never echo upstream message/body: either can contain credentials or untrusted markup.
             throw new \DomainException('IPIPD 业务响应未成功；请核对 AppId、AppSecret、时间和请求条件');
+        }
+        return $json['data'];
+    }
+
+    private function post($path, array $body)
+    {
+        $encoded = json_encode($body, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+        if ($encoded === false || strlen($encoded) > 65536) throw new \DomainException('IPIPD 请求参数无效');
+        $timestamp = (string)call_user_func($this->clock);
+        $nonce = (string)call_user_func($this->nonce);
+        if (!preg_match('/^[0-9]{10,12}$/D', $timestamp) || !preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/Di', $nonce)) {
+            throw new \DomainException('本地签名时间或随机数格式异常');
+        }
+        $signature = hash_hmac('sha256', 'POST'.$path.$timestamp.$nonce.$encoded, $this->secret);
+        $headers = ['Accept: application/json', 'Content-Type: application/json', 'X-API-AppId: '.$this->appId,
+            'X-API-Timestamp: '.$timestamp, 'X-API-Nonce: '.$nonce, 'X-API-Signature: '.$signature];
+        try { $response = call_user_func($this->postTransport, $this->baseUrl.$path, $headers, $encoded); }
+        catch (\DomainException $e) { throw $e; }
+        catch (\Throwable $e) { throw new \DomainException('IPIPD 连接失败；请检查网络、证书和接口设置'); }
+        if (!is_array($response) || ($response['status'] ?? 0) !== 200 || !is_string($response['body'] ?? null) || strlen($response['body']) > 2097152) {
+            throw new \DomainException('IPIPD HTTP 请求未成功；没有获取有效线路');
+        }
+        $json = json_decode($response['body'], true, 64, JSON_BIGINT_AS_STRING);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($json) ||
+            ($json['success'] ?? null) !== true || ($json['code'] ?? null) !== 'SUCCESS' || !array_key_exists('data', $json)) {
+            throw new \DomainException('IPIPD 线路响应未成功；请核对接口设置');
         }
         return $json['data'];
     }
@@ -142,6 +203,38 @@ class ApiClient
                 throw new \DomainException('IPIPD 连接失败；请检查网络、证书和接口设置');
             }
             return ['status'=>(int)curl_getinfo($handle, CURLINFO_HTTP_CODE), 'body'=>$body];
+        } finally { curl_close($handle); }
+    }
+
+    public static function curlPost($url, array $headers, $body)
+    {
+        $handle = curl_init(); $response = '';
+        try {
+            $options = [CURLOPT_URL=>$url, CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>$body,
+                CURLOPT_HTTPHEADER=>$headers, CURLOPT_FOLLOWLOCATION=>false,
+                CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,
+                CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
+                CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>20,
+                CURLOPT_WRITEFUNCTION=>function ($ch, $chunk) use (&$response) {
+                    if (strlen($response)+strlen($chunk)>2097152) return 0;
+                    $response .= $chunk; return strlen($chunk);
+                }];
+            $proxy = getenv('IPIPD_HTTP_PROXY');
+            if ($proxy !== false && $proxy !== '') {
+                $parts = parse_url($proxy);
+                if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http','https'], true) ||
+                    empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) ||
+                    (isset($parts['port']) && (!is_int($parts['port']) || $parts['port']<1 || $parts['port']>65535))) {
+                    throw new \DomainException('本地代理配置无效');
+                }
+                $options[CURLOPT_PROXY] = $proxy; $options[CURLOPT_PROXYTYPE] = CURLPROXY_HTTP;
+            }
+            curl_setopt_array($handle, $options);
+            if (curl_exec($handle) === false) {
+                if (curl_errno($handle) === CURLE_OPERATION_TIMEDOUT) throw new \DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');
+                throw new \DomainException('IPIPD 连接失败；请检查网络、证书和接口设置');
+            }
+            return ['status'=>(int)curl_getinfo($handle, CURLINFO_HTTP_CODE), 'body'=>$response];
         } finally { curl_close($handle); }
     }
 }

@@ -20,6 +20,10 @@ class PurchaseApi implements PurchaseGateway
     // Read-only geographic labels for display; no procurement or product-table writes.
     public function locations() { return $this->read->locations(); }
     public function canSubmit() { return $this->writes; }
+    public function verifyLineSelection(array $resource, $tag, $cidr='')
+    {
+        return LineOptions::selected($this->read, $resource, $tag, $cidr);
+    }
     public function preflight(array $snapshot)
     {
         $account=$this->read->account();
@@ -28,6 +32,10 @@ class PurchaseApi implements PurchaseGateway
         $rows=$this->read->available(['cityCode'=>$r['cityCode'],'ispType'=>$r['ispType'],'tag'=>$r['tag'],'businessType'=>$r['businessType']]);
         $rows=CatalogRules::rows(1,['cityCode'=>$r['cityCode'],'ispType'=>$r['ispType'],'tag'=>$r['tag'],'businessType'=>$r['businessType']],$rows);
         if (count($rows)!==1 || $rows[0]['resource']['countryCode']!==$r['countryCode']) { throw new \DomainException('指定资源暂无可用库存'); }
+        if (!empty($r['line_id']) || !empty($r['cidr'])) {
+            $selected=$this->verifyLineSelection($r,$r['tag'],$r['cidr'] ?? '');
+            if (!empty($r['line_id']) && $selected['line_id']!==$r['line_id']) throw new \DomainException('指定线路已变更，请重新选择');
+        }
     }
     public function create(array $snapshot,$external)
     {
@@ -37,6 +45,7 @@ class PurchaseApi implements PurchaseGateway
         $body=['cityCode'=>CatalogRules::code($r['cityCode']),'businessType'=>CatalogRules::code($r['businessType']),
             'ispType'=>$r['ispType'],'tag'=>CatalogRules::code($r['tag']),'quantity'=>1,'days'=>$snapshot['days'],
             'orderNo'=>self::identifier($external),'isTest'=>false];
+        if (!empty($r['cidr'])) $body['cidr']=$r['cidr'];
         $data=$this->post('/openapi/v2/static/orders/create',$body);
         if (!is_array($data)) { throw new \DomainException('订单受理响应无效'); }
         // Even a completed-looking create response is NOT delivery evidence.

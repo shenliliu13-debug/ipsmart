@@ -35,6 +35,8 @@ checkWeb('W03 real native administrator login',($r['json']['status']??0)===200 &
 $r=httpLocal('POST',$admin.'/ipipd/initialize',[],$jwt); checkWeb('W04 authenticated module schema installation',($r['json']['status']??0)===200 && ($r['json']['data']['installed']??false),$r);
 $r=httpLocal('GET',$admin.'/ipipd/options',[],$jwt); checkWeb('W05 module options through actual middleware',($r['json']['status']??0)===200 && ($r['json']['data']['sales_enabled']??true)===false,$r);
 $r=httpLocal('GET',$admin.'/ipipd/operations',[],$jwt); checkWeb('W06 operations route and no-store header',($r['json']['status']??0)===200 && stripos($r['headers'],'no-store')!==false,$r);
+$r=httpLocal('GET','/console/v1/ipipd/public/product/999999/options');
+checkWeb('W06A anonymous product-options route is public but rejects unknown products',($r['json']['status']??0)===400 && stripos($r['headers'],'no-store')!==false,$r);
 $r=httpLocal('GET','/console/v1/ipipd/host/1/delivery'); checkWeb('W07 delivery route denies anonymous access',in_array($r['json']['status']??$r['http'],[401,403],true),$r);
 $r=httpLocal('POST','/console/v1/ipipd/host/1/credentials'); checkWeb('W08 credential route denies anonymous access',in_array($r['json']['status']??$r['http'],[401,403],true),$r);
 $r=httpLocal('GET',$admin.'/module',[],$jwt);
@@ -47,9 +49,26 @@ if (!$serverId) {
 // This is an explicitly synthetic inventory preview, NOT an upstream network verification.
 require_once dirname(__DIR__,2).'/public/plugins/server/ipipd/lib/CatalogRules.php';
 require_once dirname(__DIR__,2).'/public/plugins/server/ipipd/lib/CatalogDirectory.php';
-$rows=\server\ipipd\lib\CatalogRules::rows($serverId,['cityCode'=>'LOCAL-CITY','ispType'=>1,'tag'=>'LOCAL'],[['countryCode'=>'US','cityCode'=>'LOCAL-CITY','businessType'=>'LOCAL-BIZ','availableCount'=>10]]);
+$sourceServer=$pdo->query("SELECT id,url,username FROM idcsmart_server WHERE name='IPIPD SANDBOX READONLY VALIDATION' AND module='ipipd'")->fetch(PDO::FETCH_ASSOC);
+checkWeb('W10A configured sandbox source available for cart quote validation',$sourceServer && $sourceServer['url']==='https://api-sandbox.ipipd.com');
+// Use a dedicated native server row with the same read-only credentials. The
+// separate server id keeps fixture resource keys isolated from real imports,
+// while still exercising StockSync's exact upstream key matching.
+$fixtureServer=$pdo->query("SELECT * FROM idcsmart_server WHERE name='IPIPD LOCAL CART FIXTURE' AND module='ipipd'")->fetch(PDO::FETCH_ASSOC);
+if (!$fixtureServer) {
+    $sourceRow=$pdo->query('SELECT * FROM idcsmart_server WHERE id='.(int)$sourceServer['id'])->fetch(PDO::FETCH_ASSOC);
+    $insert=$pdo->prepare('INSERT INTO idcsmart_server (server_group_id,name,module,url,username,password,hash,status,create_time,update_time,upstream_use,dcim_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+    $insert->execute([(int)$sourceRow['server_group_id'],'IPIPD LOCAL CART FIXTURE','ipipd',$sourceRow['url'],$sourceRow['username'],
+        $sourceRow['password'],$sourceRow['hash'],1,time(),time(),0,$sourceRow['dcim_type']]);
+    $fixtureServer=$pdo->query("SELECT * FROM idcsmart_server WHERE name='IPIPD LOCAL CART FIXTURE' AND module='ipipd'")->fetch(PDO::FETCH_ASSOC);
+}
+checkWeb('W10B isolated cart fixture server shares the sandbox read-only identity',$fixtureServer && $fixtureServer['url']==='https://api-sandbox.ipipd.com'
+    && $fixtureServer['username']===$sourceServer['username'] && (int)$fixtureServer['status']===1 && (int)$fixtureServer['upstream_use']===0);
+$serverId=(int)$fixtureServer['id'];
+$rows=\server\ipipd\lib\CatalogRules::rows($serverId,['cityCode'=>'USANYSNYC','ispType'=>2,'tag'=>'NONE'],[['countryCode'=>'USA','cityCode'=>'USANYSNYC','businessType'=>'tiktok','availableCount'=>10]]);
+$rows[0]['upstream_price']='35.00'; $rows[0]['currency']='CNY';
 $previewToken=bin2hex(random_bytes(32));
-$payload=['server_id'=>$serverId,'admin_id'=>1,'fingerprint'=>hash('sha256',"https://api-sandbox.ipipd.com\nLOCAL_DUMMY_APP"),'rows'=>$rows];
+$payload=['server_id'=>$serverId,'admin_id'=>1,'fingerprint'=>hash('sha256',rtrim($sourceServer['url'],'/')."\n".$sourceServer['username']),'rows'=>$rows];
 $pdo->prepare('INSERT INTO idcsmart_module_ipipd_preview (token_hash,payload,result,expires_at,create_time) VALUES (?,?,NULL,?,?)')->execute([hash('sha256',$previewToken),json_encode($payload),time()+600,time()]);
 $groupId=(int)$pdo->query("SELECT id FROM idcsmart_product_group WHERE parent_id>0 AND type NOT IN ('domain','ssl') ORDER BY id LIMIT 1")->fetchColumn();
 checkWeb('W11 installer supplied a native second-level product group',$groupId>0);
@@ -61,10 +80,12 @@ $input=['preview_token'=>$previewToken,'product_group_id'=>$groupId,'client_menu
 $r=httpLocal('POST',$admin.'/ipipd/server/'.$serverId.'/import',$input,$jwt);
 checkWeb('W12 synthetic catalog imported through REAL HTTP and native ProductModel',($r['json']['status']??0)===200,$r);
 $productId=(int)$r['json']['data']['items'][0]['product_id'];
-$product=$pdo->query('SELECT hidden,auto_setup,qty FROM idcsmart_product WHERE id='.$productId)->fetch(PDO::FETCH_ASSOC);
-checkWeb('W13 imported product initially hidden and auto-setup disabled',(int)$product['hidden']===1 && (int)$product['auto_setup']===0);
+$product=$pdo->query('SELECT hidden,auto_setup,qty,price,cycle FROM idcsmart_product WHERE id='.$productId)->fetch(PDO::FETCH_ASSOC);
+checkWeb('W13 imported product initially hidden, auto-setup disabled and upstream-priced',(int)$product['hidden']===1 && (int)$product['auto_setup']===0 && $product['price']==='35.00' && $product['cycle']==='30 天');
 $r2=httpLocal('POST',$admin.'/ipipd/server/'.$serverId.'/import',$input,$jwt);
 checkWeb('W14 repeated HTTP import returns same product',($r2['json']['status']??0)===200 && $r2['json']['data']['items'][0]['product_id']===$productId,$r2);
+$r=httpLocal('GET','/console/v1/ipipd/public/product/'.$productId.'/options');
+checkWeb('W13A anonymous public options reject hidden imported product',($r['json']['status']??0)===400,$r);
 $customerId=(int)$pdo->query("SELECT id FROM idcsmart_client WHERE email='ipipd-local@example.invalid'")->fetchColumn();
 if (!$customerId) {
     $r=httpLocal('POST',$admin.'/client',['username'=>'IPIPD Local User','email'=>'ipipd-local@example.invalid','password'=>'LocalClient-Test-2026!','repassword'=>'LocalClient-Test-2026!'],$jwt);
@@ -84,8 +105,9 @@ if ($cartPhase) {
     // Publish only this synthetic fixture during the bounded test. Always restore it to hidden.
     // Port 18732 MUST be started with fulfilment/sales enabled, procurement writes absent.
     $balance=$pdo->query('SELECT credit FROM idcsmart_client WHERE id='.$customerId)->fetchColumn();
+    $fixtureProduct=$pdo->query('SELECT hidden,stock_control,qty,price,cycle FROM idcsmart_product WHERE id='.$productId)->fetch(PDO::FETCH_ASSOC);
     try {
-        $pdo->exec('UPDATE idcsmart_product SET hidden=0,qty=10 WHERE id='.$productId);
+        $pdo->exec("UPDATE idcsmart_product SET hidden=0,stock_control=1,qty=10,price='38.00',cycle='60 天' WHERE id=".$productId);
         // Synthetic balance makes the payment test meaningful even with sufficient funds.
         $pdo->exec("UPDATE idcsmart_client SET credit='100.00' WHERE id=".$customerId);
         $r=httpLocal('DELETE','/console/v1/cart',[],$customerJwt); checkWeb('W21 clear only this fixture customer cart',($r['json']['status']??0)===200,$r);
@@ -118,10 +140,12 @@ if ($cartPhase) {
         checkWeb('W31 different authenticated customer cannot reveal credentials',($r['json']['status']??0)===403,$r);
         echo 'LOCAL_UNPAID order_id='.$orderId.' host_id='.$hostId."\n";
     } finally {
-        $pdo->exec('UPDATE idcsmart_product SET hidden=1,qty=0 WHERE id='.$productId);
+        $pdo->prepare('UPDATE idcsmart_product SET hidden=?,stock_control=?,qty=?,price=?,cycle=? WHERE id=?')
+            ->execute([$fixtureProduct['hidden'],$fixtureProduct['stock_control'],$fixtureProduct['qty'],$fixtureProduct['price'],$fixtureProduct['cycle'],$productId]);
         $pdo->prepare('UPDATE idcsmart_client SET credit=? WHERE id=?')->execute([$balance,$customerId]);
     }
-    checkWeb('W32 fixture publication and synthetic balance restored',(int)$pdo->query('SELECT hidden FROM idcsmart_product WHERE id='.$productId)->fetchColumn()===1 && $pdo->query('SELECT credit FROM idcsmart_client WHERE id='.$customerId)->fetchColumn()===$balance);
+    $restored=$pdo->query('SELECT hidden,stock_control,qty,price,cycle FROM idcsmart_product WHERE id='.$productId)->fetch(PDO::FETCH_ASSOC);
+    checkWeb('W32 fixture publication, pricing and synthetic balance restored',$restored===$fixtureProduct && $pdo->query('SELECT credit FROM idcsmart_client WHERE id='.$customerId)->fetchColumn()===$balance);
 }
 echo 'LOCAL_FIXTURE product_id='.$productId.' client_id='.$customerId.' server_id='.$serverId."\n";
 echo 'Installed-web tests passed: '.$passed."\n";

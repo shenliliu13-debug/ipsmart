@@ -37,10 +37,11 @@ $test('F23: native cart quote trusts database prices, exact days, single quantit
     $original=\think\facade\Db::name('product')->where('id',5)->find();
     \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
     try {
-        $r=$module->cartCalculatePrice($params); eqP($r['status'],200); eqP($r['data']['price'],'38.00'); eqP($r['data']['duration'],5184000);
+        $r=$module->cartCalculatePrice($params); eqP($r['status'],200); eqP($r['data']['price'],'38.00'); eqP($r['data']['duration'],5184000); eqP($r['data']['preview'],[]);
         foreach ([30=>'20.00',60=>'38.00',90=>'56.00'] as $days=>$price) {
             $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['data']['price'],$price);
         }
+        $p=$params; $p['scene']='cal_price'; eqP($module->cartCalculatePrice($p)['status'],200);
         foreach ([['qty',2],['qty',1.0],['scene','renew']] as $edit) { $p=$params; $p[$edit[0]]=$edit[1]; eqP($module->cartCalculatePrice($p)['status'],400); }
         foreach ([0,31,'30.0',[],true] as $days) { $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['status'],400); }
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>1]); eqP($module->cartCalculatePrice($params)['status'],400);

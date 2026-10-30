@@ -20,10 +20,68 @@ class CatalogService
             $row['existing_product_name']=$existing ? ($existing['product_name'] ?? null) : null;
         }
         unset($row);
+        $rows=$this->attachUpstreamPrices($query,$rows);
         $token=bin2hex(random_bytes(32)); $expires=call_user_func($this->clock)+600;
         $payload=['server_id'=>$this->serverId,'admin_id'=>$this->adminId,'fingerprint'=>$this->api->fingerprint(),'rows'=>$rows];
         $this->repo->savePreview(hash('sha256',$token),$payload,$expires);
         return ['preview_token'=>$token,'expires_at'=>$expires,'rows'=>$rows,'sales_enabled'=>false];
+    }
+    /**
+     * Capture the documented line price in the server-held preview. The
+     * browser never supplies this value and later imports cannot alter it.
+     * Existing products are skipped because their operator-set price must win.
+     */
+    private function attachUpstreamPrices(array $query,array $rows)
+    {
+        $needed=[];
+        foreach($rows as $row) {
+            if(($row['existing_product_id'] ?? null)===null)$needed[$row['resource']['businessType']]=true;
+        }
+        if(!$needed)return $rows;
+        $prices=[];$currencies=[];
+        foreach(array_keys($needed) as $business) {
+            $base=$query;$base['businessType']=$business;$base['current']=0;$base['size']=100;
+            $current=0;$total=null;$seen=0;
+            do {
+                $base['current']=$current;
+                $page=$this->api->lines($base);
+                if($total===null)$total=$page['total'];
+                if($page['total']!==$total)throw new \DomainException('上游线路价格目录在读取过程中发生变化，请重新查询');
+                if($total>1000)throw new \DomainException('上游线路过多，请改为按城市查询后再导入');
+                foreach($page['records'] as $line) {
+                    if(!is_array($line))throw new \DomainException('上游线路价格格式异常');
+                    $country=CatalogRules::code($line['countryCode'] ?? '');
+                    $city=CatalogRules::code($line['cityCode'] ?? '');
+                    $lineBusiness=array_key_exists('businessTypeCode',$line) ?
+                        CatalogRules::code($line['businessTypeCode']) :
+                        (array_key_exists('businessType',$line) ? CatalogRules::code($line['businessType']) : $business);
+                    if($lineBusiness!==$business)throw new \DomainException('上游线路业务类型与价格查询条件不一致');
+                    $tag=CatalogRules::code($line['tag'] ?? '');
+                    $isp=$line['ispType'] ?? null;
+                    if(!in_array($isp,[1,2,'1','2'],true))throw new \DomainException('上游线路 ISP 格式异常');
+                    if(($line['active'] ?? true)===false)continue;
+                    $key=hash('sha256',json_encode([(int)$this->serverId,$city,$lineBusiness,(int)$isp,$tag]));
+                    $price=CatalogRules::upstreamPrice($line['price'] ?? null);
+                    $currency=CatalogRules::currency($line['currency'] ?? '');
+                    if((isset($prices[$key])&&$prices[$key]!==$price)||
+                        (isset($currencies[$key])&&$currencies[$key]!==$currency)) {
+                        throw new \DomainException('上游同一资源返回了多个价格，请先按城市查询后再导入');
+                    }
+                    $prices[$key]=$price;$currencies[$key]=$currency;
+                }
+                $seen+=count($page['records']);$current++;
+                if($total>0&&$page['records']===[]&&$seen<$total)throw new \DomainException('上游线路分页未返回完整价格目录');
+            } while($seen<$total);
+        }
+        foreach($rows as &$row) {
+            if(($row['existing_product_id'] ?? null)!==null)continue;
+            $key=$row['key'];
+            if(!isset($prices[$key],$currencies[$key]))throw new \DomainException('无法获取该资源的上游价格，未生成预览；请刷新后重试');
+            $row['upstream_price']=$prices[$key];
+            $row['currency']=$currencies[$key];
+        }
+        unset($row);
+        return $rows;
     }
     /** Combine only server-held snapshots; never accept browser-supplied stock or identities. */
     public function mergePreviews($tokens)
@@ -68,7 +126,7 @@ class CatalogService
         $selection=[];
         foreach ($selected as $item) {
             if (!is_array($item) || !is_string($item['key'] ?? null) || isset($selection[$item['key']])) { throw new \InvalidArgumentException('导入项重复或格式错误'); }
-            if (array_key_exists('prices',$item)) throw new \InvalidArgumentException('导入不再设置价格，请刷新页面；导入后到商品基本信息设置起售价');
+            if (array_key_exists('prices',$item)) throw new \InvalidArgumentException('导入不再接收浏览器价格，请刷新页面；首次导入会使用服务端核验的上游价格');
             $selection[$item['key']]=($item['preserve'] ?? false)===true ? ['preserve'=>true] :
                 ['name'=>CatalogRules::name($item['name'] ?? '')];
         }
@@ -97,12 +155,19 @@ class CatalogService
                     continue; // NEVER overwrite an operator's name, retail price, grouping, or publication state.
                 }
                 if (isset($options['preserve'])) { throw new \DomainException('该资源尚无本地商品，不能按保留模式导入'); }
-                $item=$rows[$key]; $item['name']=$options['name']; $item['prices']=[];
+                $item=$rows[$key]; $item['name']=$options['name'];
+                if(!isset($item['upstream_price'],$item['currency'])) {
+                    throw new \DomainException('该预览缺少上游价格，请重新查询后再导入');
+                }
+                $item['upstream_price']=CatalogRules::upstreamPrice($item['upstream_price']);
+                $item['currency']=CatalogRules::currency($item['currency']);
+                $item['prices']=[30=>$item['upstream_price']];
                 $item['server_id']=$this->serverId; $item['product_group_id']=(int)$groupId;
                 $productId=$this->repo->createProduct($item);
                 $this->repo->saveMapping(['resource_key'=>$key,'server_id'=>$this->serverId,'product_id'=>$productId,
                     'resource'=>$item['resource'],'prices'=>$item['prices'],'available_count'=>$item['available_count']]);
-                $result[]=['key'=>$key,'product_id'=>$productId,'action'=>'created_hidden'];
+                $result[]=['key'=>$key,'product_id'=>$productId,'action'=>'created_hidden',
+                    'price'=>$item['upstream_price'],'currency'=>$item['currency']];
             }
             $data=['items'=>$result,'sales_enabled'=>false];
             if ($menuId) { $data['client_menu']=$this->repo->attachClientMenu($this->serverId,array_column($result,'product_id'),$menuId); }

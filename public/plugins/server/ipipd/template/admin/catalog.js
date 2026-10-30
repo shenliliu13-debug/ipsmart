@@ -137,7 +137,10 @@
       const resourceCell = cell([placeName, row.resource.ispType === 2 ? '原生' : '广播', tag ? tag.name : row.resource.tag].join(' / '));
       resourceCell.setAttribute('title', [row.resource.countryCode,row.resource.cityCode,row.resource.businessType,row.resource.ispType,row.resource.tag].join(' / '));
       cell(String(row.available_count));
-      const productCell = cell(row.existing_product_id ? '' : '未导入；导入后配置价格');
+      const upstreamPrice = !row.existing_product_id && row.upstream_price && row.currency
+        ? '上游价 ' + row.currency + ' ' + row.upstream_price + ' / 30 天；导入后隐藏'
+        : '未导入；等待上游价格';
+      const productCell = cell(row.existing_product_id ? '' : upstreamPrice);
       if (row.existing_product_id) pricingLink(productCell, row.existing_product_id, '#' + row.existing_product_id + ' 商品基本信息 / 定价');
       element('rows').appendChild(tr); state.rows.push({ key: row.key, checkbox, name, preserve, token, expires, tr,
         countryCode: row.resource.countryCode, cityCode: row.resource.cityCode, countryName, cityName,
@@ -247,7 +250,7 @@
       return { key: row.key, name: row.name.value.trim() };
     });
     if (!selected.length || selected.length > 100) throw new Error('每批请选择 1–100 项资源');
-    if (!window.confirm('确认处理 ' + selected.length + ' 项资源并关联所选客户中心栏目？新商品隐藏，已有商品价格/分组不变。不会向 IPIPD 采购。')) return;
+    if (!window.confirm('确认处理 ' + selected.length + ' 项资源并关联所选客户中心栏目？新商品隐藏并按预览上游价初始化 30 天售价，已有商品价格/分组不变。不会向 IPIPD 采购。')) return;
     const refreshSelected = selectedRows.some(row => !row.expires || row.expires * 1000 <= Date.now() + 60000);
     for (const row of selectedRows) {
       if (refreshSelected) {
@@ -260,7 +263,9 @@
     const data = await request('post', 'server/' + state.serverId + '/import', {
       preview_tokens: Array.from(new Set(selectedRows.map(row => row.token))), product_group_id: element('group').value, client_menu_id: element('menu').value, selected
     });
-    message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_hidden' ? '已创建隐藏商品' : '保留已有商品')).join('\n'));
+    message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_hidden'
+      ? '已创建隐藏商品，上游价 ' + item.currency + ' ' + item.price + ' / 30 天'
+      : '保留已有商品')).join('\n'));
     element('imported-products').replaceChildren();
     for (const item of data.items) {
       const p = document.createElement('p');

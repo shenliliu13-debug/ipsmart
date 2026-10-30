@@ -70,7 +70,10 @@ try {
         }
         liveCheck('test balance actually deducted',$pdo->query('SELECT credit FROM idcsmart_client WHERE id='.$customer)->fetchColumn()==='0.00');
     }
-    $row=$pdo->query("SELECT h.id,h.order_id,h.status,h.product_id FROM idcsmart_host h JOIN idcsmart_client c ON c.id=h.client_id WHERE c.email='ipipd-purchase@example.invalid'")->fetchAll(PDO::FETCH_ASSOC);
+    $diagnoseHost=(int)(getenv('IPIPD_DIAGNOSE_HOST_ID') ?: 0);
+    $row=$diagnoseHost>0
+        ? $pdo->query('SELECT id,order_id,status,product_id FROM idcsmart_host WHERE id='.$diagnoseHost)->fetchAll(PDO::FETCH_ASSOC)
+        : $pdo->query("SELECT h.id,h.order_id,h.status,h.product_id FROM idcsmart_host h JOIN idcsmart_client c ON c.id=h.client_id WHERE c.email='ipipd-purchase@example.invalid'")->fetchAll(PDO::FETCH_ASSOC);
     liveCheck('one targeted durable host',count($row)===1 && (int)$row[0]['product_id']===7); $host=(int)$row[0]['id']; $order=(int)$row[0]['order_id'];
     $report['host_id']=$host; $report['order_id']=$order;
     $op=$pdo->query('SELECT * FROM idcsmart_module_ipipd_operation WHERE host_id='.$host)->fetch(PDO::FETCH_ASSOC);
@@ -116,7 +119,11 @@ try {
                 $method=new ReflectionMethod(\server\ipipd\logic\PurchaseService::class,'validateDelivery'); $method->setAccessible(true);
                 $snapshotRow=$pdo->query('SELECT * FROM idcsmart_module_ipipd_snapshot WHERE host_id='.$host)->fetch(PDO::FETCH_ASSOC); $snapshotRow['data']=$s;
                 try { $method->invoke(\server\ipipd\logic\PurchaseRuntime::service(),$snapshotRow,$looked['order'],$looked['instance']); $report['delivery_validation']='passed_without_committing'; }
-                catch (Throwable $e) { $report['delivery_validation']=$e->getMessage()==='unverified_auto_renew'?'AUTORENEW_UNVERIFIED':'OTHER_VALIDATION_CONFLICT'; }
+                catch (Throwable $e) {
+                    $report['delivery_validation']=$e->getMessage()==='unverified_auto_renew'?'AUTORENEW_UNVERIFIED':'OTHER_VALIDATION_CONFLICT';
+                    // Module validation messages are fixed constants and contain no upstream payload.
+                    $report['delivery_validation_detail']=$e->getMessage();
+                }
             }
         }
         catch (Throwable $e) { $report['lookup_parser_passed']=false; }

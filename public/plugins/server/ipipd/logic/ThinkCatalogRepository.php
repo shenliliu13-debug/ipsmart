@@ -56,18 +56,24 @@ class ThinkCatalogRepository implements CatalogRepository
     {
         $group=Db::name('product_group')->where('id',$item['product_group_id'])->where('parent_id','>',0)->find();
         if (!$group || in_array($group['type'] ?? '',['domain','ssl'],true)) { throw new \InvalidArgumentException('请选择普通二级商品分组'); }
+        $price=\server\ipipd\lib\CatalogRules::upstreamPrice($item['upstream_price'] ?? null);
+        $currency=\server\ipipd\lib\CatalogRules::currency($item['currency'] ?? '');
+        $siteCurrency=(string)configuration('currency_code');
+        if ($siteCurrency==='' || strtoupper($siteCurrency)!==$currency) {
+            throw new \DomainException('上游线路币种 '.$currency.' 与站点币种 '.($siteCurrency ?: '未设置').' 不一致，未导入');
+        }
         $model=new ProductModel();
         $created=$model->createProduct(['name'=>$item['name'],'product_group_id'=>$item['product_group_id']]);
         $this->requireSuccess($created);
         $id=(int)$created['data']['product_id'];
         $this->requireSuccess($model->updateServer(['id'=>$id,'auto_setup'=>0,'type'=>'server','rel_id'=>$item['server_id'],'show'=>0]));
         $this->requireSuccess($model->updateProduct(['id'=>$id,'name'=>$item['name'],'product_group_id'=>$item['product_group_id'],
-            'description'=>'IPIPD 资源；开发阶段禁止销售。库存查询不预留资源。',
-            'hidden'=>1,'stock_control'=>1,'qty'=>0,'pay_type'=>'recurring_prepayment','product_id'=>0,
-            'price'=>'0.00','upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
+            'description'=>'IPIPD 资源；按导入时上游价格初始化，管理员可在商品基本信息调整售价。库存查询不预留资源。',
+            'hidden'=>1,'stock_control'=>1,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
+            'price'=>$price,'upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
         // Explicit exact-day marker; public updateProduct has no natural_month_prepaid parameter.
         $model->where('id',$id)->update(['natural_month_prepaid'=>0]);
-        $model->setPriceCycle($id,'0.00','30 天');
+        $model->setPriceCycle($id,$price,'30 天');
         return $id;
     }
     private function requireSuccess($result)

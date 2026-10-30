@@ -63,12 +63,43 @@ function rejects(callable $fn,$contains='') {
 function rows() { return [['countryCode'=>'USA','cityCode'=>'SFO','businessType'=>'RESIDENTIAL','availableCount'=>20,'active'=>true]]; }
 function query() { return ['countryCode'=>'USA','ispType'=>2,'tag'=>'NONE']; }
 function reply($data) { return ['status'=>200,'body'=>json_encode(['success'=>true,'code'=>'SUCCESS','data'=>$data])]; }
-function fixture($data=null,$admin=1,$server=5)
+class LineFixtureClient extends ApiClient
 {
-    $clock=(object)['now'=>1700000000]; $calls=(object)['items'=>[]]; $data=$data ?? rows();
+    private $lineData;
+    public function __construct(array $lineData) { $this->lineData=$lineData; }
+    public function tags()
+    {
+        return [['code'=>'NONE','name'=>'普通','description'=>'普通']];
+    }
+    public function lines(array $query)
+    {
+        return ['current'=>0,'size'=>100,'total'=>count($this->lineData),'records'=>$this->lineData];
+    }
+}
+function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY')
+{
+    $clock=(object)['now'=>1700000000]; $calls=(object)['items'=>[],'lines'=>[]]; $data=$data ?? rows();
     $api=new ApiClient('https://api-sandbox.ipipd.com','fixture-app','fixture-secret',function ($url,$headers) use ($calls,$data) {
         $calls->items[]=[$url,$headers]; return reply($data);
-    },function () use ($clock) { return $clock->now; },function () { return '12345678-1234-4123-8123-123456789abc'; });
+    },function () use ($clock) { return $clock->now; },function () { return '12345678-1234-4123-8123-123456789abc'; },
+        function ($url,$headers,$body) use ($calls,$data,$linePrice,$lineCurrency) {
+            $query=json_decode($body,true);
+            $records=[];
+            foreach($data as $row){
+                if(($row['businessType'] ?? null)!==($query['businessType'] ?? null))continue;
+                if(isset($query['countryCode'])&&($row['countryCode'] ?? null)!==$query['countryCode'])continue;
+                if(isset($query['cityCode'])&&($row['cityCode'] ?? null)!==$query['cityCode'])continue;
+                if((int)($row['ispType'] ?? $query['ispType'] ?? 0)!==(int)$query['ispType'])continue;
+                $line=['id'=>'line-'.$row['cityCode'],'countryCode'=>$row['countryCode'],'cityCode'=>$row['cityCode'],
+                    'businessTypeCode'=>$row['businessType'],'ispType'=>(int)$query['ispType'],'tag'=>$query['tag'],
+                    'quantity'=>(int)$row['availableCount'],'active'=>true];
+                if($linePrice!==null)$line['price']=$linePrice;
+                if($lineCurrency!==null)$line['currency']=$lineCurrency;
+                $records[]=$line;
+            }
+            $calls->lines[]=$query;
+            return reply(['current'=>(int)$query['current'],'size'=>(int)$query['size'],'total'=>count($records),'records'=>$records]);
+        });
     $repo=new MemoryRepository();
     $service=new CatalogService($api,$repo,$server,$admin,function () use ($clock) { return $clock->now; });
     return [$service,$repo,$api,$clock,$calls];
@@ -200,6 +231,18 @@ function run($test)
             rejects(function () use ($prices) { CatalogRules::prices($prices); });
         }
     });
+    $test('M39: upstream line price is positive, exact to cents and paired with an ISO currency',function () {
+        eq(CatalogRules::upstreamPrice(35),'35.00');
+        eq(CatalogRules::upstreamPrice(35.5),'35.50');
+        eq(CatalogRules::upstreamPrice('35.125'),'35.13');
+        eq(CatalogRules::currency('CNY'),'CNY');
+        foreach([0,-1,null,'','1e2','1.00001',1000000] as $value) {
+            rejects(function()use($value){CatalogRules::upstreamPrice($value);});
+        }
+        foreach(['','cny','CN','CNYX',null] as $value) {
+            rejects(function()use($value){CatalogRules::currency($value);});
+        }
+    });
     $test('M14: HTML, invalid UTF-8 and control characters rejected in product name',function () {
         foreach (['<img src=x>',"bad\nname",'',"\xff"] as $name) { rejects(function () use ($name) { CatalogRules::name($name); }); }
         eq(CatalogRules::name('  美国原生代理  '),'美国原生代理');
@@ -212,9 +255,33 @@ function run($test)
     });
     $test('M16: selected row imported once and bound to server-held resource',function () {
         list($service,$repo,$api,$clock,$calls)=fixture(); $p=$service->preview(query()); $s=selection($p);
-        $s[0]['resource']=['cityCode'=>'FORGED']; $result=$service->import($p['preview_token'],2,$s);
+        $s[0]['resource']=['cityCode'=>'FORGED'];$s[0]['upstream_price']='0.01';$s[0]['currency']='USD';
+        $result=$service->import($p['preview_token'],2,$s);
         eq($result['items'][0]['action'],'created_hidden'); eq(count($repo->products),1);
         eq($repo->products[100]['resource']['cityCode'],'SFO'); eq(count($calls->items),1,'import never purchases');
+        eq($repo->products[100]['upstream_price'],'35.00'); eq($repo->products[100]['currency'],'CNY');
+        eq($repo->products[100]['prices'],[30=>'35.00']);
+        eq($result['items'][0]['price'],'35.00'); eq($result['items'][0]['currency'],'CNY');
+    });
+    $test('M40: preview rejects a line without a trustworthy price and creates nothing',function () {
+        list($service,$repo)=fixture(null,1,5,null); rejects(function()use($service){$service->preview(query());});
+        eq($repo->previews,[]); eq($repo->products,[]);
+    });
+    $test('M41: one country preview asks once per actual business type, not once per city',function () {
+        $r=rows();$nyc=$r[0];$nyc['cityCode']='NYC';$r[]=$nyc;
+        $other=$r[0];$other['cityCode']='LAX';$other['businessType']='tiktok';$r[]=$other;
+        list($service,$repo,$api,$clock,$calls)=fixture($r);$p=$service->preview(query());
+        eq(count($p['rows']),3);eq(count($calls->lines),2);
+        foreach($p['rows'] as $row){eq($row['upstream_price'],'35.00');eq($row['currency'],'CNY');}
+    });
+    $test('M42: existing products skip upstream price lookup and always retain operator edits',function () {
+        list($service,$repo,$api,$clock,$calls)=fixture();$p=$service->preview(query());
+        $service->import($p['preview_token'],2,selection($p));$repo->products[100]['upstream_price']='35.00';
+        $repo->products[100]['prices']=[30=>'99.00'];$calls->lines=[];
+        $again=$service->preview(query());
+        eq(count($calls->lines),0);eq($again['rows'][0]['existing_product_id'],100);
+        $result=$service->import($again['preview_token'],3,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
+        eq($result['items'][0]['action'],'preserved');eq($repo->products[100]['prices'],[30=>'99.00']);
     });
     $test('M17: exact repeated submission returns recorded result',function () {
         list($service,$repo)=fixture(); $p=$service->preview(query()); $s=selection($p);
@@ -274,7 +341,10 @@ function run($test)
     });
     $test('M27: no generic write request exposed by API client',function () {
         $reflection=new \ReflectionClass(ApiClient::class);
-        foreach (['createOrder','renew','request','post'] as $method) eq($reflection->hasMethod($method),false);
+        foreach (['createOrder','renew','request'] as $method) eq($reflection->hasMethod($method),false);
+        eq($reflection->hasMethod('lines'),true);
+        $post=$reflection->getMethod('post');
+        eq($post->isPrivate(),true);
     });
     $test('M28: existing resource can be preserved without entering dummy prices',function () {
         list($service,$repo)=fixture(); $p=$service->preview(query()); $service->import($p['preview_token'],2,selection($p));
@@ -286,6 +356,34 @@ function run($test)
         list($service,$repo)=fixture(); $p=$service->preview(query());
         rejects(function () use ($service,$p) { $service->import($p['preview_token'],2,[['key'=>$p['rows'][0]['key'],'preserve'=>true]]); });
         eq($repo->products,[]);
+    });
+    $test('M37: stock sync retains positive and sold-out resource identities',function () {
+        $q=['countryCode'=>'USA','ispType'=>2,'tag'=>'NONE'];
+        $available=rows();
+        $soldOut=rows()[0]; $soldOut['cityCode']='NYC'; $soldOut['availableCount']=0;
+        $inactive=rows()[0]; $inactive['cityCode']='LAX'; $inactive['active']=false;
+        $counts=CatalogRules::stockCounts(5,$q,[$available[0],$soldOut,$inactive]);
+        eq(count($counts),3);
+        $sf=CatalogRules::rows(5,$q,$available)[0];
+        eq($counts[$sf['key']],20);
+        eq(in_array(0,$counts,true),true);
+        rejects(function () use ($q,$available) {
+            CatalogRules::stockCounts(5,$q,[$available[0],$available[0]]);
+        });
+    });
+    $test('M38: legacy line responses without businessTypeCode or cidrs remain selectable',function () {
+        $resource=['countryCode'=>'USA','cityCode'=>'USANYSNYC','businessType'=>'tiktok','ispType'=>2,'tag'=>'NONE'];
+        $client=new LineFixtureClient([[
+            'active'=>true,'cityCode'=>'USANYSNYC','countryCode'=>'USA','id'=>'1466854517755744256',
+            'ispType'=>2,'quantity'=>999,'tag'=>'NONE',
+        ]]);
+        $options=\server\ipipd\lib\LineOptions::forResource($client,$resource);
+        eq(count($options),1);
+        eq($options[0]['line_name'],'普通');
+        eq($options[0]['available_count'],999);
+        eq($options[0]['cidrs'],[]);
+        $selected=\server\ipipd\lib\LineOptions::selected($client,$resource,'NONE','');
+        eq($selected['line_id'],'1466854517755744256');
     });
 }
 

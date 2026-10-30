@@ -8,14 +8,28 @@ const base = path.resolve(__dirname, '../../public/plugins/server/ipipd/template
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; }
 function page(type, api) {
   const nodes = {}, events = {}, timers = new Map(); let nextTimer = 0;
-  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','expiry','user','password','secret','hide','reveal','refresh'] : ['','price','add'];
+  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','expiry','user','password','secret','hide','reveal','refresh','reset','reset-confirm','reset-confirm-submit','reset-cancel','reset-info'] : ['','price','options','options-status','region','isp','isp-type','line','cidr','add'];
   for (const suffix of ids) {
     const id = 'ipipd-' + type + (suffix ? '-' + suffix : '');
-    nodes[id] = {dataset:{hostId:'9',productId:'5'}, value:suffix === 'days' ? '30' : '', textContent:'', hidden:suffix === 'secret', disabled:['reveal','hide','add'].includes(suffix), listeners:{},
+    nodes[id] = {dataset:{hostId:'9',productId:'5'}, value:suffix === 'days' ? '30' : '', textContent:'', hidden:['secret','reset-confirm','reset-info'].includes(suffix), disabled:['reveal','hide','add','reset'].includes(suffix), listeners:{},
       addEventListener(name, fn) { this.listeners[name] = fn; }};
   }
   const doc = {hidden:false,getElementById:id => nodes[id],addEventListener:(name,fn) => { events[name] = fn; }};
-  const window = {Axios:api,addEventListener:(name,fn) => { events[name] = fn; },setTimeout:fn => { timers.set(++nextTimer,fn); return nextTimer; },clearTimeout:id => timers.delete(id)};
+  if (type === 'order') {
+    nodes['ipipd-order'].dataset.salesEnabled = '1';
+    const makeElement = () => ({value:'',textContent:'',children:[],className:'',classList:{toggle(name,on){if(on)this.className=name;else if(this.className===name)this.className='';}},appendChild(child){this.children.push(child);},setAttribute(){},querySelector(selector){if(selector==='input:checked') return this.children.find(child => child && child.type==='radio' && child.checked) || null; if(selector==='input') return this.children.find(child => child && child.type==='radio') || null; return null;},querySelectorAll(selector){if(selector==='input') return this.children.filter(child => child && child.type==='radio'); if(selector==='.ipipd-choice') return this.children; return [];}});
+    doc.createElement = makeElement;
+    for (const suffix of ['isp-type','line','cidr']) {
+      const node = nodes['ipipd-order-' + suffix];
+      node.children = [];
+      node.replaceChildren = function () { this.children = []; };
+      node.appendChild = function (child) { this.children.push(child); };
+      node.querySelector = function (selector) { if (selector === 'input:checked') { for (const card of this.children) { const input = card.querySelector('input:checked'); if (input) return input; } } return null; };
+      node.querySelectorAll = function (selector) { if (selector === 'input') return this.children.flatMap(card => card.querySelectorAll('input')); if (selector === '.ipipd-choice') return this.children; return []; };
+      node.setAttribute = function (name, value) { this[name] = value; };
+    }
+  }
+  const window = {Axios:api,confirm:() => true,addEventListener:(name,fn) => { events[name] = fn; },setTimeout:fn => { timers.set(++nextTimer,fn); return nextTimer; },clearTimeout:id => timers.delete(id)};
   vm.runInNewContext(fs.readFileSync(path.join(base,type+'.js'),'utf8'),{document:doc,window,Number,Date,Error});
   return {nodes,events,timers,doc,get:suffix => nodes['ipipd-'+type+'-'+suffix]};
 }
@@ -52,15 +66,41 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
   });
   await test('U05: server supplies cycle; add-cart payload contains no browser cycle, price or upstream identity',async () => {
     const old=deferred(),calls=[];
-    const p=page('order',{post:(url,body) => { calls.push({url,body}); if(calls.length===1) return old.promise; return Promise.resolve(reply({price:'38.00',price_total:'38.00'})); }});
+    const lines=reply({country_name:'美国',city_name:'洛杉矶',isp_name:'原生 IP',region:{country_name:'美国',city_name:'洛杉矶'},options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});
+    const p=page('order',{get:async()=>lines,post:(url,body) => { calls.push({url,body}); if(calls.length===1) return old.promise; return Promise.resolve(reply({price:'38.00',price_total:'38.00'})); }});
     assert.equal(p.get('add').disabled,true); old.resolve(reply({price:'38.00',price_total:'38.00',billing_cycle:'60 天'})); await flush();
     assert.match(p.get('price').textContent,/38\.00.*60 天/); await p.get('add').listeners.click();
-    const call=calls.at(-1); assert.equal(call.url,'/cart'); assert.equal(JSON.stringify(call.body),JSON.stringify({product_id:5,qty:1,config_options:{}}));
+    const call=calls.at(-1); assert.equal(call.url,'/cart'); assert.equal(JSON.stringify(call.body),JSON.stringify({product_id:5,qty:1,config_options:{ipipd_isp_type:'2',ipipd_line_tag:'NONE',ipipd_cidr:''}}));
     assert.equal(p.get('add').disabled,true);
+    assert.equal(p.get('region').textContent,'美国 - 洛杉矶'); assert.equal(p.get('isp').textContent,'原生 IP');
+  });
+  await test('U05A: all upstream line and CIDR choices are rendered as visible cards',async () => {
+    const lines=reply({isp_types:[{isp_type:2,isp_name:'原生 IP',options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[{cidr:'203.0.113.0/24',available_count:12},{cidr:'198.51.100.0/24',available_count:8}]},{tag:'RECOMMENDED',tag_name:'推荐',line_name:'推荐',available_count:500,cidrs:[{cidr:'192.0.2.0/24',available_count:4}]}]},{isp_type:1,isp_name:'广播 IP',options:[{tag:'NONE',tag_name:'普通',available_count:300,cidrs:[{cidr:'198.18.0.0/24',available_count:3}]}]}],default_isp_type:2,default_tag:'NONE'});
+    const p=page('order',{get:async()=>lines,post:async()=>reply({price:'20.00',price_total:'20.00'})}); await flush();
+    assert.equal(p.get('isp-type').querySelectorAll('input').length,2);
+    assert.equal(p.get('line').querySelectorAll('input').length,2);
+    assert.equal(p.get('cidr').querySelectorAll('input').length,3);
+    const cardText=group=>group.children.map(card=>card.children[1].children[0].textContent).join(' ');
+    assert.match(cardText(p.get('line')),/普通/);
+    assert.match(cardText(p.get('cidr')),/203\.0\.113\.0\/24/);
+    p.get('cidr')._value='203.0.113.0/24';
+    p.get('line').children[0].children[0].checked=false; p.get('line').children[1].children[0].checked=true; p.get('line').listeners.change();
+    assert.equal(p.get('cidr')._value,''); assert.equal(p.get('cidr').children[0].children[0].checked,true);
+  });
+  await test('U08: anonymous visitors use the public read-only route and keep the native guest-cart flow',async () => {
+    const calls=[];
+    const lines=reply({options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});
+    const p=page('order',{get:async url => { calls.push(['GET',url]); return lines; },post:async url => { calls.push(['POST',url]); return reply({price:'20.00',price_total:'20.00'}); }});
+    await flush();
+    assert.equal(calls[0][1],'/ipipd/public/product/5/options');
+    assert.equal(p.get('line').disabled,false); assert.equal(p.get('add').disabled,false);
+    await p.get('add').listeners.click();
+    assert.equal(calls.at(-1)[1],'/cart');
   });
   await test('U06: unsupported discounts and uncertain add replies prevent blind repeat',async () => {
-    const p=page('order',{post:async () => reply({price:'20.00',price_total:'18.00'})}); await flush(); assert.equal(p.get('add').disabled,true);
-    let writes=0; const q=page('order',{post:async url => { if(url==='/cart') { writes++; throw new Error('lost reply'); } return reply({price:'20.00',price_total:20}); }});
+    const lines=reply({options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});
+    const p=page('order',{get:async()=>lines,post:async () => reply({price:'20.00',price_total:'18.00'})}); await flush(); assert.equal(p.get('add').disabled,true);
+    let writes=0; const q=page('order',{get:async()=>lines,post:async url => { if(url==='/cart') { writes++; throw new Error('lost reply'); } return reply({price:'20.00',price_total:20}); }});
     await flush(); await q.get('add').listeners.click(); await q.get('add').listeners.click(); assert.equal(writes,1); assert.equal(q.get('add').disabled,true);
   });
   await test('U07: manual review reason and sandbox exception are displayed as plain text',async () => {
@@ -69,6 +109,26 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     const q=page('delivery',{get:async () => reply({...delivered,notice:'<b>未知</b>',product_name:'<img onerror=alert(1)>'})});
     await flush(); assert.equal(q.get('notice').textContent,'<b>未知</b>'); assert.equal(q.get('product').textContent,'<img onerror=alert(1)>');
     assert.match(q.get('status').textContent,/已开通/);
+  });
+  await test('U09: inline reset confirmation refreshes status, reveals only new credentials and prevents double submit',async () => {
+    const calls=[]; let reset=true;
+    const p=page('delivery',{get:async url => { calls.push(['GET',url]); return reply({...delivered,credentials_reset_available:reset}); },
+      post:async (url,body) => {
+        calls.push(['POST',url,body]);
+        if(url.endsWith('/credentials/reset')) { reset=false; return reply({...delivered,credentials_reset_available:true,reset:true}); }
+        return reply({...delivered,credentials_reset_available:true,credentials:{username:'ResetUser9',password:'ResetPass9'}});
+      }});
+    await flush(); assert.equal(p.get('reset').disabled,false);
+    p.get('reset').listeners.click();
+    assert.equal(calls.length,1); assert.equal(p.get('reset-confirm').hidden,false);
+    const first=p.get('reset-confirm-submit').listeners.click(); const second=p.get('reset-confirm-submit').listeners.click();
+    await Promise.all([first,second]);
+    assert.equal(calls.filter(call => call[1].endsWith('/credentials/reset')).length,1);
+    assert.equal(calls.filter(call => call[1].endsWith('/credentials')).length,1);
+    assert.equal(calls.filter(call => call[0]==='GET').length,2);
+    assert.equal(p.get('user').value,'ResetUser9'); assert.equal(p.get('password').value,'ResetPass9');
+    assert.equal(p.get('secret').hidden,false); assert.match(p.get('status').textContent,/已重置并同步/);
+    assert.equal(p.get('reset-confirm').hidden,true);
   });
   console.log('UI RESULT passed='+passed+' failed=0; mocked DOM/API, no network, not full Web acceptance.');
 })().catch(error => { console.error(error); process.exitCode=1; });

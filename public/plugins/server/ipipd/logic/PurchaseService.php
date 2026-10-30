@@ -29,10 +29,10 @@ class PurchaseService
         return $row;
     }
     /** Must run during trusted order creation, BEFORE payment, never reconstruct after payment. */
-    public function capture($hostId,$currency)
+    public function capture($hostId,$currency,array $custom=[])
     {
         if (!is_string($currency) || !preg_match('/^[A-Z]{3}$/D',$currency)) { throw new \DomainException('网站币种未明确'); }
-        return Db::transaction(function () use ($hostId,$currency) {
+        return Db::transaction(function () use ($hostId,$currency,$custom) {
             $host=Db::name('host')->where('id',$hostId)->lock(true)->find();
             if (!$host || $host['status']!=='Unpaid' || (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0) { throw new \DomainException('只接受未付款的独立正式产品'); }
             $existing=$this->table('snapshot')->where('host_id',$hostId)->find();
@@ -50,14 +50,39 @@ class PurchaseService
             if ($pricing['price']!==$host['first_payment_amount']) { throw new \DomainException('首版不接管优惠、零元或被改价的采购'); }
             $resource=json_decode($mapping['resource'],true);
             if (!is_array($resource)) { throw new \DomainException('资源映射无效'); }
+            $ispType=(int)$resource['ispType'];
+            if (array_key_exists('ipipd_isp_type',$custom)) {
+                if (!is_scalar($custom['ipipd_isp_type']) || !in_array((string)$custom['ipipd_isp_type'],['1','2'],true)) throw new \DomainException('IP 类型参数无效');
+                $ispType=(int)$custom['ipipd_isp_type'];
+            }
+            $resource['ispType']=$ispType;
             $normalized=CatalogRules::rows((int)$mapping['server_id'],['cityCode'=>$resource['cityCode'],'ispType'=>$resource['ispType'],
                 'tag'=>$resource['tag'],'businessType'=>$resource['businessType']],[array_merge($resource,['availableCount'=>1])]);
             $server=Db::name('server')->where('id',$mapping['server_id'])->lock(true)->find();
             $source=$this->table('source')->where('server_id',$mapping['server_id'])->find();
             if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
                 hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$source['fingerprint']) { throw new \DomainException('上游身份或启用状态已变化'); }
+            $lineTag=$resource['tag']; $cidr='';
+            if (array_key_exists('ipipd_line_tag',$custom)) {
+                if (!is_scalar($custom['ipipd_line_tag'])) throw new \DomainException('线路参数无效');
+                $lineTag=(string)$custom['ipipd_line_tag'];
+            }
+            if (array_key_exists('ipipd_cidr',$custom)) {
+                if (!is_scalar($custom['ipipd_cidr'])) throw new \DomainException('网段参数无效');
+                $cidr=trim((string)$custom['ipipd_cidr']);
+            }
+            if ($ispType!==(int)json_decode($mapping['resource'],true)['ispType'] || $lineTag!==$resource['tag'] || $cidr!=='') {
+                $gateway=$this->gateway(['server_id'=>(int)$mapping['server_id'],'fingerprint'=>$source['fingerprint']]);
+                if (!method_exists($gateway,'verifyLineSelection')) throw new \DomainException('当前接口不支持线路选择');
+                $selected=$gateway->verifyLineSelection($resource,$lineTag,$cidr);
+                $resource['tag']=$selected['tag']; $resource['line_id']=$selected['line_id'];
+                if ($selected['cidr']!=='') $resource['cidr']=$selected['cidr'];
+            }
             $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$pricing['price'],
                 'field_policy'=>self::FIELD_POLICY];
+            // Keep the selected line/CIDR in the immutable purchase snapshot;
+            // the local product mapping remains the operator's default.
+            $data['resource']=$resource;
             $this->table('snapshot')->insert(['host_id'=>$hostId,'order_id'=>$host['order_id'],'product_id'=>$host['product_id'],
                 'client_id'=>$host['client_id'],'server_id'=>$mapping['server_id'],'fingerprint'=>$source['fingerprint'],
                 'payload'=>json_encode($data),'create_time'=>$this->now()]);
@@ -466,6 +491,120 @@ class PurchaseService
             $this->terminal($id,$token,'delivered','DELIVERED');
         });
     }
+    /**
+     * Rotate one delivered instance's upstream username/password and replace the
+     * encrypted local delivery record. The upstream POST is issued at most once.
+     */
+    public function resetCredentials($hostId,$clientId)
+    {
+        if ((int)$clientId<=0) { throw new \DomainException('请先登录'); }
+        $lock=''; $locked=false;
+        try {
+            list($snapshot,$host,$delivery)=$this->credentialResetTarget($hostId,$clientId);
+            $gateway=$this->gateway($snapshot);
+            if (!method_exists($gateway,'resetCredentials') || !method_exists($gateway,'currentCredentials')) {
+                throw new \DomainException('当前接口不支持账号密码重置');
+            }
+            $old=$this->vault->open($delivery['credentials'],$this->context($hostId,$delivery['server_id'],$delivery['proxy_id']));
+            $lock='ipipd-reset-'.(int)$hostId;
+            $got=Db::query('SELECT GET_LOCK(?,10) AS acquired',[$lock]);
+            if (!is_array($got) || !isset($got[0]['acquired']) || (int)$got[0]['acquired']!==1) {
+                throw new \DomainException('该产品正在重置账号密码，请勿重复操作');
+            }
+            $locked=true;
+
+            // Recheck ownership, state and upstream identity after acquiring the
+            // process-wide product lock but before the single write request.
+            list($current,$currentHost,$currentDelivery)=$this->credentialResetTarget($hostId,$clientId);
+            if ($current['fingerprint']!==$snapshot['fingerprint'] || $currentDelivery['proxy_id']!==$delivery['proxy_id'] ||
+                !hash_equals($delivery['credentials'],$currentDelivery['credentials']) || $currentHost['status']!=='Active') {
+                throw new \DomainException('产品状态已变化，请刷新后再试');
+            }
+
+            try {
+                $fresh=$gateway->resetCredentials($currentDelivery['proxy_id']);
+            } catch (\Throwable $writeError) {
+                // The write may have succeeded even if its response was lost. A
+                // read-only instance lookup distinguishes changed from unchanged
+                // credentials without issuing a second write.
+                try { $observed=$gateway->currentCredentials($currentDelivery['proxy_id']); }
+                catch (\Throwable $readError) { throw new \DomainException('上游密码重置结果待核实，请勿重复操作'); }
+                if (hash_equals($old['username'],$observed['username']) && hash_equals($old['password'],$observed['password'])) {
+                    throw new \DomainException('上游未确认账号密码已变更，请刷新后再试');
+                }
+                $fresh=$observed;
+            }
+            foreach (['username','password'] as $field) {
+                if (!is_string($fresh[$field] ?? null) || !preg_match('/^[A-Za-z0-9]{8,32}$/D',$fresh[$field])) {
+                    throw new \DomainException('上游返回的新账号密码格式无效');
+                }
+            }
+            if (hash_equals($old['username'],$fresh['username']) && hash_equals($old['password'],$fresh['password'])) {
+                throw new \DomainException('上游未生成新的账号密码，请刷新后再试');
+            }
+            $sealed=$this->vault->seal(['username'=>$fresh['username'],'password'=>$fresh['password']],
+                $this->context($hostId,$delivery['server_id'],$delivery['proxy_id']));
+
+            Db::transaction(function () use ($hostId,$clientId,$snapshot,$delivery,$sealed,$fresh) {
+                list($current)=$this->authority($snapshot);
+                if ((int)$current['client_id']!==(int)$clientId || $current['status']!=='Active' ||
+                    (int)$current['is_delete']!==0) {
+                    throw new \DomainException('产品状态已变化，未保存新账号密码');
+                }
+                $row=$this->table('delivery')->where('host_id',$hostId)->lock(true)->find();
+                if (!$row || $row['proxy_id']!==$delivery['proxy_id'] ||
+                    !hash_equals($delivery['credentials'],$row['credentials'])) {
+                    throw new \DomainException('交付记录已变化，未覆盖新账号密码');
+                }
+                $updated=$this->table('delivery')->where('host_id',$hostId)
+                    ->where('proxy_id',$delivery['proxy_id'])->where('credentials',$delivery['credentials'])
+                    ->update(['credentials'=>$sealed]);
+                if ($updated!==1) { throw new \DomainException('新账号密码保存失败'); }
+                $saved=$this->table('delivery')->where('host_id',$hostId)->find();
+                $check=$saved ? $this->vault->open($saved['credentials'],
+                    $this->context($hostId,$saved['server_id'],$saved['proxy_id'])) : null;
+                if (!is_array($check) || !hash_equals($fresh['username'],$check['username']) ||
+                    !hash_equals($fresh['password'],$check['password'])) {
+                    throw new \DomainException('新账号密码完整性校验失败');
+                }
+            });
+            // Best-effort audit for customer-visible reset time and administrator
+            // review. Credentials and response bodies are never recorded.
+            try {
+                $this->table('recovery')->insert(['host_id'=>$hostId,'actor'=>'customer:self',
+                    'reason'=>'客户主动重置连接账号密码','sandbox_missing_autorenew'=>0,
+                    'previous_code'=>'CREDENTIAL_RESET','outcome'=>'delivered','created_at'=>$this->now()]);
+            } catch (\Throwable $auditError) {}
+            return ['host_id'=>(int)$hostId,'reset'=>true];
+        } finally {
+            if ($locked) {
+                try { Db::query('SELECT RELEASE_LOCK(?) AS released',[$lock]); } catch (\Throwable $e) {}
+            }
+        }
+    }
+    private function credentialResetTarget($hostId,$clientId)
+    {
+        $snapshot=$this->snapshot($hostId);
+        list($host)=$this->authority($snapshot);
+        if ((int)$host['client_id']!==(int)$clientId || $host['status']!=='Active' || (int)$host['is_delete']!==0) {
+            throw new \DomainException('仅使用中的已交付产品可以重置账号密码');
+        }
+        $operation=$this->table('operation')->where('host_id',$hostId)->find();
+        $delivery=$this->table('delivery')->where('host_id',$hostId)->find();
+        if (!$operation || $operation['state']!=='delivered' || !$delivery ||
+            (int)$delivery['server_id']!==(int)$snapshot['server_id'] || (int)$delivery['expires_at']<=$this->now()) {
+            throw new \DomainException('仅使用中的已交付产品可以重置账号密码');
+        }
+        $server=Db::name('server')->where('id',$snapshot['server_id'])->find();
+        $source=$this->table('source')->where('server_id',$snapshot['server_id'])->find();
+        if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 ||
+            (int)$server['upstream_use']!==0 ||
+            hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$snapshot['fingerprint'] ||
+            $source['fingerprint']!==$snapshot['fingerprint']) {
+            throw new \DomainException('上游接口身份或启用状态已变化');
+        }
+        return [$snapshot,$host,$delivery];
+    }
     /** Ownership is checked before reading/decrypting any proxy credentials. */
     public function customer($hostId,$clientId,$reveal=false)
     {
@@ -476,7 +615,7 @@ class PurchaseService
         $op=$this->table('operation')->where('host_id',$hostId)->find();
         $state=$op ? $op['state'] : 'waiting_payment';
         $product=Db::name('product')->where('id',$s['product_id'])->find();
-        $result=['host_id'=>(int)$hostId,'state'=>$state,'credentials_available'=>false,
+        $result=['host_id'=>(int)$hostId,'state'=>$state,'credentials_available'=>false,'credentials_reset_available'=>false,
             'product_name'=>$product ? $product['name'] : '', 'host_status'=>$host['status'],
             'order_id'=>(int)$host['order_id'],'billing_cycle'=>$host['billing_cycle_name']];
         if ($state==='manual_review') {
@@ -490,6 +629,10 @@ class PurchaseService
         $exception=$this->table('recovery')->where('host_id',$hostId)->where('sandbox_missing_autorenew',1)->whereIn('outcome',['claimed','delivered'])->find();
         if ($exception) { $result['notice']='沙箱测试订单：自动续费字段未返回，状态仍未知；已按本次测试授权交付，不代表已关闭自动续费。'; }
         $result['credentials_available']=$host['status']==='Active' && (int)$d['expires_at']>$this->now();
+        $result['credentials_reset_available']=$result['credentials_available'] && PurchaseRuntime::resetEnabled();
+        $lastReset=$this->table('recovery')->where('host_id',$hostId)
+            ->where('previous_code','CREDENTIAL_RESET')->order('id','desc')->value('created_at');
+        if ($lastReset) { $result['credentials_reset_at']=(int)$lastReset; }
         if ($reveal) {
             if (!$result['credentials_available']) { throw new \DomainException('当前状态不能读取连接凭证'); }
             $result['credentials']=$this->vault->open($d['credentials'],$this->context($hostId,$d['server_id'],$d['proxy_id']));

@@ -33,29 +33,36 @@ try {
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/client_menu',['name'=>'IPIPD 代理'],$jwt); $id=(int)($r['data']['id'] ?? 0); menuCheck('N02 dedicated native cross-module menu created/reused',$id>0);
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/client_menu',['name'=>'IPIPD 代理'],$jwt); menuCheck('N03 repeat creation keeps same menu ID',($r['data']['id'] ?? 0)===$id && $r['data']['created']===false);
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>$id,'product_ids'=>[7,8]],$jwt); menuCheck('N04 existing real products linked without repurchase',($r['status'] ?? 0)===200);
-    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>2345,'product_ids'=>[7]],$jwt); menuCheck('N05 ordinary DCIM menu rejected',($r['status'] ?? 0)===400);
+    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>2404,'product_ids'=>[7]],$jwt); menuCheck('N05 ordinary DCIM menu rejected',($r['status'] ?? 0)===400);
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>$id,'product_ids'=>[4]],$jwt); menuCheck('N06 unrelated product rejected',($r['status'] ?? 0)===400);
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>$id,'product_ids'=>[7]]); menuCheck('N07 anonymous binding denied',in_array($r['status'] ?? 0,[401,403],true));
     $maps=$pdo->query('SELECT * FROM idcsmart_module_ipipd_product WHERE product_id IN (7,8)')->fetchAll(PDO::FETCH_ASSOC); $rows=[]; $selected=[];
-    foreach ($maps as $m) { $rows[]=['key'=>$m['resource_key'],'resource'=>json_decode($m['resource'],true),'available_count'=>999]; $selected[]=['key'=>$m['resource_key'],'preserve'=>true]; }
+    foreach ($maps as $m) { $rows[]=['key'=>$m['resource_key'],'resource'=>json_decode($m['resource'],true),'available_count'=>999,'upstream_price'=>'35.00','currency'=>'CNY']; $selected[]=['key'=>$m['resource_key'],'preserve'=>true]; }
     $token=menuPreview(7,$rows); $input=['preview_token'=>$token,'product_group_id'=>2,'selected'=>$selected,'client_menu_id'=>$id];
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/import',$input,$jwt); menuCheck('N08 import binds menu and preserves existing products',($r['status'] ?? 0)===200 && count($r['data']['items'])===2 && $r['data']['client_menu']['menu_id']===$id);
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/import',$input,$jwt); menuCheck('N09 identical import replay safe',($r['status'] ?? 0)===200);
-    $input['client_menu_id']=2345; $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/import',$input,$jwt); menuCheck('N10 consumed preview cannot switch menu',($r['status'] ?? 0)===400);
+    $input['client_menu_id']=2404; $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/import',$input,$jwt); menuCheck('N10 consumed preview cannot switch menu',($r['status'] ?? 0)===400);
     unset($input['client_menu_id']); $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/import',$input,$jwt); menuCheck('N11 import requires explicit customer menu',($r['status'] ?? 0)===400);
     require_once dirname(__DIR__,2).'/public/plugins/server/ipipd/lib/CatalogRules.php';
-    $synthetic=\server\ipipd\lib\CatalogRules::rows(6,['cityCode'=>'LOCAL-MENU-TEST','ispType'=>1,'tag'=>'LOCAL'],[['countryCode'=>'US','cityCode'=>'LOCAL-MENU-TEST','businessType'=>'LOCAL','availableCount'=>1]]);
+    require_once dirname(__DIR__,2).'/public/plugins/server/ipipd/lib/CatalogDirectory.php';
+    $fixtureServerId=10;
+    $fixtureServer=$pdo->query('SELECT id FROM idcsmart_server WHERE id='.$fixtureServerId." AND module='ipipd' AND status=1 AND upstream_use=0")->fetchColumn();
+    menuCheck('N11A enabled isolated import fixture server available',(int)$fixtureServer===$fixtureServerId);
+    $synthetic=\server\ipipd\lib\CatalogRules::rows($fixtureServerId,['cityCode'=>'LOCAL-MENU-TEST','ispType'=>1,'tag'=>'LOCAL'],[['countryCode'=>'US','cityCode'=>'LOCAL-MENU-TEST','businessType'=>'LOCAL','availableCount'=>1]]);
+    $synthetic[0]['upstream_price']='35.00'; $synthetic[0]['currency']='CNY';
     $rejectedCity='LOCAL-ROLLBACK-'.bin2hex(random_bytes(6));
     $rejectedRows=\server\ipipd\lib\CatalogRules::rows(6,['cityCode'=>$rejectedCity,'ispType'=>1,'tag'=>'LOCAL'],[['countryCode'=>'US','cityCode'=>$rejectedCity,'businessType'=>'LOCAL','availableCount'=>1]]);
-    $input=['preview_token'=>menuPreview(6,$rejectedRows),'product_group_id'=>2,'client_menu_id'=>2345,'selected'=>[['key'=>$rejectedRows[0]['key'],'name'=>'IPIPD LOCAL NAVIGATION TEST - NOT FOR SALE','prices'=>[30=>'20.00']]]];
+    $rejectedRows[0]['upstream_price']='35.00'; $rejectedRows[0]['currency']='CNY';
+    $input=['preview_token'=>menuPreview($fixtureServerId,$rejectedRows),'product_group_id'=>2,'client_menu_id'=>2404,'selected'=>[['key'=>$rejectedRows[0]['key'],'name'=>'IPIPD LOCAL NAVIGATION TEST - NOT FOR SALE']]];
     $count=(int)$pdo->query('SELECT COUNT(*) FROM idcsmart_product')->fetchColumn();
-    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/6/import',$input,$jwt);
+    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/'.$fixtureServerId.'/import',$input,$jwt);
     menuCheck('N12 invalid menu rolls back native product creation',($r['status'] ?? 0)===400 && (int)$pdo->query('SELECT COUNT(*) FROM idcsmart_product')->fetchColumn()===$count);
-    $input['client_menu_id']=$id; $input['preview_token']=menuPreview(6,$synthetic); $input['selected'][0]['key']=$synthetic[0]['key'];
-    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/6/import',$input,$jwt);
-    $fixture=(int)($r['data']['items'][0]['product_id'] ?? 0); menuCheck('N13 new hidden native product and menu commit together',($r['status'] ?? 0)===200 && $fixture>0);
+    $input['client_menu_id']=$id; $input['preview_token']=menuPreview($fixtureServerId,$synthetic); $input['selected'][0]['key']=$synthetic[0]['key'];
+    $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/'.$fixtureServerId.'/import',$input,$jwt);
+    $fixture=(int)($r['data']['items'][0]['product_id'] ?? 0);
+    menuCheck('N13 new hidden native product and menu commit together'.(($r['status'] ?? 0)===200 ? '' : ' ['.($r['msg'] ?? 'unknown').']'),($r['status'] ?? 0)===200 && $fixture>0);
     $p=$pdo->query('SELECT hidden,qty,auto_setup FROM idcsmart_product WHERE id='.$fixture)->fetch(PDO::FETCH_ASSOC);
-    menuCheck('N14 imported fixture remains unsellable',(int)$p['hidden']===1 && (int)$p['qty']===0 && (int)$p['auto_setup']===0);
+    menuCheck('N14 imported fixture remains hidden with stock snapshot and no automatic setup',(int)$p['hidden']===1 && (int)$p['qty']===1 && (int)$p['auto_setup']===0);
     $encoded=openssl_encrypt('LocalClient-Test-2026!','AES-128-CBC','idcsmart.finance',0,'9311019310287172');
     foreach (['ipipd-purchase@example.invalid','ipipd-other@example.invalid'] as $email) {
         $r=menuHttp('POST','/console/v1/login',['type'=>'password','account'=>$email,'password'=>$encoded,'remember_password'=>0]); $client=$r['data']['jwt'] ?? ''; menuCheck('N15 native customer login '.$email,(bool)$client);
@@ -65,7 +72,7 @@ try {
         $r=menuHttp('GET','/console/v1/home/host?m='.$id,[],$client); $ids=array_map('intval',array_column($r['data']['list'] ?? [],'id'));
         menuCheck('N17 menu-filtered list enforces customer ownership',($r['status'] ?? 0)===200 && ($email==='ipipd-purchase@example.invalid' ? in_array(19,$ids,true) : !in_array(19,$ids,true)));
         if ($email==='ipipd-purchase@example.invalid') {
-            $r=menuHttp('GET','/console/v1/home/host?m=2345',[],$client); menuCheck('N18 unrelated DCIM group does not acquire IPIPD host',($r['status'] ?? 0)===200 && !in_array(19,array_map('intval',array_column($r['data']['list'] ?? [],'id')),true));
+            $r=menuHttp('GET','/console/v1/home/host?m=2404',[],$client); menuCheck('N18 unrelated DCIM group does not acquire IPIPD host',($r['status'] ?? 0)===200 && !in_array(19,array_map('intval',array_column($r['data']['list'] ?? [],'id')),true));
         }
         $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/7/client_menu',['client_menu_id'=>$id,'product_ids'=>[7]],$client); menuCheck('N19 customer token cannot change menu',in_array($r['status'] ?? 0,[401,403],true));
     }

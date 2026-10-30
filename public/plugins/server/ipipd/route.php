@@ -21,11 +21,21 @@ Route::group(DIR_ADMIN.'/v1/ipipd',function () {
     Route::post('update/apply','\\server\\ipipd\\controller\\admin\\UpdateController@apply');
 })->middleware(\app\http\middleware\CheckAdmin::class);
 
+// Anonymous, same-origin, read-only line/CIDR catalogue for published products.
+// Quote, cart, delivery and renewal operations remain authenticated below.
+Route::group('console/v1/ipipd/public',function () {
+    Route::get('product/:product_id/options','\\server\\ipipd\\controller\\home\\ProductOptionsController@index');
+})->middleware(\app\http\middleware\Check::class)
+  ->middleware(\app\http\middleware\ParamFilter::class);
+
 // Native customer authentication plus server-side host ownership checks. No reflected CORS.
 Route::group('console/v1/ipipd',function () {
+    // Retained for clients using the previous authenticated URL.
+    Route::get('product/:product_id/options','\\server\\ipipd\\controller\\home\\ProductOptionsController@index');
     $controller='\\server\\ipipd\\controller\\home\\DeliveryController@';
     Route::get('host/:host_id/delivery',$controller.'status');
     Route::post('host/:host_id/credentials',$controller.'credentials');
+    Route::post('host/:host_id/credentials/reset',$controller.'resetCredentials');
     $renew='\\server\\ipipd\\controller\\home\\RenewalController@';
     Route::get('host/:host_id/renewals',$renew.'history');
     Route::post('host/:host_id/renewals/quote',$renew.'quote');

@@ -7,7 +7,7 @@ const directory = path.resolve(__dirname, '../../public/plugins/server/ipipd/tem
 const clientDirectory = path.resolve(directory, '../client');
 const fakeApi = `
 const Axios = async config => {
-  const rows = [{key:'a'.repeat(64),name:'IPIPD USA SFO RESIDENTIAL',resource:{countryCode:'USA',cityCode:'SFO',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:20,existing_product_id:null},
+  const rows = [{key:'a'.repeat(64),name:'IPIPD USA SFO RESIDENTIAL',resource:{countryCode:'USA',cityCode:'SFO',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:20,existing_product_id:null,upstream_price:'35.00',currency:'CNY'},
     {key:'b'.repeat(64),name:'IPIPD USA NYC RESIDENTIAL',resource:{countryCode:'USA',cityCode:'NYC',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:8,existing_product_id:88}];
   let data;
   if(config.url.endsWith('/options')) data={servers:[{id:5,name:'模拟 IPIPD 接口',url:'https://api-sandbox.ipipd.com'}],groups:[{id:2,name:'代理产品',parent_id:1}],currency_code:'CNY'};
@@ -38,7 +38,7 @@ const server = http.createServer((req, res) => {
   }
   const asset = url.pathname === '/plugins/server/ipipd/template/admin/catalog.css' ? 'catalog.css' :
     url.pathname === '/plugins/server/ipipd/template/admin/catalog.js' ? 'catalog.js' : null;
-  const clientAsset=['delivery.css','delivery.js','order.js'].find(name=>url.pathname==='/plugins/server/ipipd/template/client/'+name);
+  const clientAsset=['delivery.css','delivery.js','order.css','order.js'].find(name=>url.pathname==='/plugins/server/ipipd/template/client/'+name);
   if (clientAsset) {
     res.writeHead(200,{'Content-Type':clientAsset.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store'});
     res.end(fs.readFileSync(path.join(clientDirectory,clientAsset))); return;

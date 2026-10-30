@@ -45,6 +45,25 @@ class CatalogRules
         }
         ksort($prices); return $prices;
     }
+    public static function upstreamPrice($value)
+    {
+        if (!is_int($value) && !is_float($value) &&
+            !(is_string($value) && preg_match('/^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,4})?$/D', $value))) {
+            throw new \DomainException('上游线路价格缺失或格式异常');
+        }
+        $number = (float)$value;
+        if (!is_finite($number) || $number <= 0 || $number > 999999.99) {
+            throw new \DomainException('上游线路价格必须大于 0 且不超过 999999.99');
+        }
+        return number_format(round($number, 2, PHP_ROUND_HALF_UP), 2, '.', '');
+    }
+    public static function currency($value)
+    {
+        if (!is_string($value) || !preg_match('/^[A-Z]{3}$/D', $value)) {
+            throw new \DomainException('上游线路币种缺失或格式异常');
+        }
+        return $value;
+    }
     public static function rows($serverId, array $query, array $rows)
     {
         $query = self::query($query); $result = [];
@@ -73,5 +92,37 @@ class CatalogRules
             $result[$key] = ['key'=>$key, 'name'=>$name, 'city_name'=>$cityName, 'resource'=>$resource, 'available_count'=>$row['availableCount']];
         }
         return array_values($result);
+    }
+
+    /**
+     * Return every matching resource key, including sold-out rows. Stock sync
+     * must be able to set a native product quantity back to zero.
+     */
+    public static function stockCounts($serverId, array $query, array $rows)
+    {
+        $query = self::query($query);
+        $result = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) throw new \DomainException('上游目录项格式异常');
+            $country = self::code($row['countryCode'] ?? '');
+            $city = self::code($row['cityCode'] ?? '');
+            $business = self::code($row['businessType'] ?? '');
+            if ((isset($query['countryCode']) && $country !== $query['countryCode']) ||
+                (isset($query['cityCode']) && $city !== $query['cityCode']) ||
+                (isset($query['businessType']) && $business !== $query['businessType'])) {
+                throw new \DomainException('上游目录与查询条件不匹配，已停止库存同步');
+            }
+            if (!isset($row['availableCount']) || !is_int($row['availableCount']) ||
+                $row['availableCount'] < 0 || $row['availableCount'] > 2147483647) {
+                throw new \DomainException('上游库存缺失或格式异常');
+            }
+            if (isset($row['active']) && !is_bool($row['active'])) {
+                throw new \DomainException('上游目录 active 格式异常');
+            }
+            $key = hash('sha256', json_encode([(int)$serverId,$city,$business,$query['ispType'],$query['tag']]));
+            if (array_key_exists($key, $result)) throw new \DomainException('上游返回重复资源，已停止库存同步');
+            $result[$key] = (($row['active'] ?? true) === false) ? 0 : $row['availableCount'];
+        }
+        return $result;
     }
 }

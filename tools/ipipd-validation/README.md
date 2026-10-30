@@ -1,5 +1,11 @@
 # IPIPD 接入前验证
 
+2026-10-30 客户 IP 类型选择与连接凭据重置：真实沙箱客户页显示广播 IP 与原生 IP 两个可用卡片；选择值进入服务端报价和新购快照。连接凭据重置已通过真实浏览器页面内确认闭环，本地密文与上游当前凭据一致。客户 UI 10/10、模块 42/42、原生回归 26/26、MySQL 5.7 14/14、采购/交付/续费回归 163/163 通过。
+
+2026-10-29 客户购买页线路/网段改为可见单选卡片，并展示服务端上游地区和 IP 类型，保留随机分配、库存展示、报价和服务端校验；新增 UI 用例确认资源信息、所有线路和网段均渲染。客户 UI 回归现为 9/9。
+
+2026-10-28 上游价格导入：新资源预览由服务端线路目录带入 `upstream_price` 与 `currency`，首次导入写入原生起售价和 30 天周期；浏览器价格、人工改价与重复导入覆盖均有防回归用例。模块 42 项、MySQL 5.7 原生模型 14 项、原生回归 26 项、导入 UI 39 项、客户 UI 8 项、客户栏目 HTTP 26 项，以及已安装站点关闭门禁 24 项、购物车/支付门禁 36 项全部通过。`catalog-price-live.php` 另以真实沙箱只读查询确认洛杉矶 `tiktok / 原生 / NONE` 的上游价 `CNY 100.00` 进入预览，未创建商品、采购或交付记录。
+
 2026-09-21 管理页以“上下游到期时间异常检测”替换独立手动续费列表，内部续费记录及原生账单不变。手动开始、逐台只读查询、60秒缓存、异常才列出；同时检测两边时间一致但客户已付未续的情况。135 项隔离 PHP、5 项检测 UI、5 项原续费 UI、36 项模块及18项真实本地 HTTP/沙箱检查通过，现有 Host19/21/22 时间一致，13张业务表未变。详见 `docs/ipipd/expiry-monitor-2026-09-21.md`。不包含常驻扫描或浏览器视觉验收。
 
 2026-09-21 IPIPD 新购独立调度隔离验收通过：限时定时器15轮启动独立PHP进程；省略付款回调仍补队列，模拟上游接受后进程退出及响应丢失均查单恢复，4笔已付夹具仅4次提交；冲突结果进入后台待核实，未付夹具不采购。连续3轮终态验证通过、进程退出，主站无真实采购或常驻调度变更。见 `docs/ipipd/module-scheduler-acceptance-2026-09-21.md`；生产CLI入口/宝塔计划任务尚未安装。
@@ -45,14 +51,15 @@
 
 - `scheduler-acceptance.ps1` / `scheduler-fixture.php` / `scheduler-boundary.php`：限时 IPIPD 新购独立调度验收。每次创建新隔离 MySQL 库，只调用实际 `PurchaseRuntime::cron()`，不调用全站 cron，也不用手动 `step` 替代调度。所有已付夹具均省略付款回调，验证自动补队列；模拟上游提交后退出73、丢响应与矛盾结果，按真实时间等待租约并跨进程恢复。最多20轮、每轮间隔10秒，连续3轮终态验证后退出，不注册系统常驻任务。网络函数禁用，只有上游传输和后台身份/JSON渲染使用夹具替身；不读取真实站点配置/密钥，不扣真实沙箱余额。独立库保留，临时夹具加密密钥仅在运行进程环境中存在。
 
-- `module-tests.php`：实际模块类，模拟 HTTP 与内存仓库，36 项检查（含上游地区名称、跨预览合并、过期/归属和重复导入保护）。
+- `module-tests.php`：实际模块类，模拟 HTTP 与内存仓库，42 项检查（含上游地区名称、价格与线路校验、跨预览合并、过期/归属和重复导入保护）。
 - `catalog-ui-tests.js`：共享目录界面的 DOM/API 夹具，21 项检查；包含删除业务类型控件、不展开业务类型、保留上游实际业务代码用于过期核实、仅从有效库存生成地区选项、刷新失败与库存耗尽时清理旧选项；不访问网络。
 - `catalog-city-live.php`：显式只读沙箱检查（`IPIPD_CITY_CATALOG_CHECK=1`）；读取接口 7 已保存凭据但不输出，查询一次美国/原生/普通库存，不传业务类型，打印城市及实际业务代码；不写入预览或业务表、不采购。
+- `catalog-price-live.php`：显式只读沙箱检查（`IPIPD_CATALOG_PRICE_CHECK=1`）；从固定沙箱接口中寻找一个尚未映射的库存资源，确认服务端预览包含正数上游价格和三位币种，并断言商品、采购、交付记录均未新增。只访问 `api-sandbox.ipipd.com`，不打印凭据、不导入、不采购。
 - `catalog-discovery-live.php`：显式设置 `IPIPD_CATALOG_DISCOVERY_CHECK=1` 后，只读访问固定本地站点保存的 #7 沙箱接口；输出地区/分类摘要与两组库存样例，不导入商品、不采购、不打印密钥。
 - `sandbox-readonly.php`：显式真实联网；仅允许 IPIPD 沙箱的账户、标签、业务类型和库存 GET。通过临时进程环境变量 `IPIPD_SANDBOX_APP_ID` / `IPIPD_SANDBOX_APP_SECRET` 提供凭据，运行后清除，不写入源文件。输出不含原始响应、签名、账户资料或密钥。
-- `mysql-integration.php`：真实 MySQL 5.7、当前工作区 ThinkPHP ORM 与原生商品模型，12 项检查；HTTP、配置、缓存、审计和外围插件 hook 是替身。没有启动完整 IDCsmart 网站，也没有加载 app/common.php 或站点配置。
-- `purchase-tests.php` / `purchase-integration-cases.php` / `cart-integration-cases.php`：v0.2 的 47 项真实 MySQL 检查，其中前 33 项覆盖采购/通知，G01–G14 新增原生购物车、失败回滚、总额校验和付款前拦截；含双进程非幂等模拟上游，不联网。`native-purchase-fixtures.php` 与 `native-cart-fixtures.php` 只替换鉴权上下文、配置、Cookie、外发、外围钩子等依赖。F21/F22 运行真实付款方法，F22 接真实 ThinkPHP Event，F24–F26 接真实队列，G 系列执行真实 CartModel/ModuleLogic/OrderTmpModel；不执行支付网关或扣款。仍需 `IPIPD_LOCAL_MYSQL_TEST=1` 与独立 33571 实例；随机测试库保留，临时加密密钥和门禁退出时清除。
-- `client-ui-tests.js`：Node 内置 VM/模拟 DOM 执行实际客户 JS，6 项测试；无网络、无浏览器存储、无第三方依赖。运行 `node tools/ipipd-validation/client-ui-tests.js`。
+- `mysql-integration.php`：真实 MySQL 5.7、当前工作区 ThinkPHP ORM 与原生商品模型，14 项检查；HTTP、配置、缓存、审计和外围插件 hook 是替身。没有启动完整 IDCsmart 网站，也没有加载 app/common.php 或站点配置。
+- `purchase-tests.php` / `purchase-integration-cases.php` / `cart-integration-cases.php`：采购、交付、续费及原生购物车回归现为 163 项真实 MySQL 检查；覆盖失败回滚、总额校验、付款前拦截、异常恢复和连接凭据重置，含双进程非幂等模拟上游，不联网。`native-purchase-fixtures.php` 与 `native-cart-fixtures.php` 只替换鉴权上下文、配置、Cookie、外发、外围钩子等依赖。F21/F22 运行真实付款方法，F22 接真实 ThinkPHP Event，F24–F26 接真实队列，G 系列执行真实 CartModel/ModuleLogic/OrderTmpModel；不执行支付网关或扣款。仍需 `IPIPD_LOCAL_MYSQL_TEST=1` 与独立 33571 实例；随机测试库保留，临时加密密钥和门禁退出时清除。
+- `client-ui-tests.js`：Node 内置 VM/模拟 DOM 执行实际客户 JS，10 项测试，覆盖地区/IP 类型展示、线路和网段卡片、报价、加入购物车、失败保护及连接凭据重置确认；无网络、无浏览器存储、无第三方依赖。运行 `node tools/ipipd-validation/client-ui-tests.js`。
 - `ui-preview-server.js`：只绑定回环地址的本地模拟 UI，`/` 是导入页，`/delivery` 是交付页，`/order` 是周期选择页。仅白名单模块资源和模拟 API，不启动 IDCsmart、不接真实上游。测试结束关闭进程。
 
 MySQL 脚本必须显式设置 `IPIPD_LOCAL_MYSQL_TEST=1`，只能连接本机 `127.0.0.1:33571` 的专用 5.7 实例，使用无业务权限的 `ipipd_fixture` 测试账户。固定密码仅用于这个隔离 fixture，不是上游密钥或网站数据库密码。该账户仅有 `ipipd_validation_*` 数据库权限及关闭该测试实例的权限。每次创建随机后缀新数据库，从安装 SQL 只提取指定表的 CREATE TABLE（目录测试 9 表，采购测试 8 表及购物车阶段追加 6 表），不执行原始 DROP 或种子数据。故障注入只在隔离库创建临时触发器并在 finally 移除；测试库保留以便复核。不要修改脚本去连接现有业务库。

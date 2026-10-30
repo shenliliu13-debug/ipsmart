@@ -35,7 +35,7 @@ function page(readyState, confirm = true, failQuery = 0) {
     if(req.url.endsWith('/preview')) {
       queryCount++; if(queryCount===failQuery||behavior.fail)throw new Error('simulated network failure');
       if(behavior.onQuery)behavior.onQuery();
-      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:(req.data.cityCode&&behavior.key)||'key-'+queryCount,name:'existing',existing_product_id:behavior.newResource?null:7,resource:{countryCode:req.data.countryCode||'USA',cityCode:req.data.countryCode==='CAN'?'CANTOR':'USACALLAX',businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag},available_count:behavior.zero?0:999,active:behavior.inactive?false:true}]});
+      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:(req.data.cityCode&&behavior.key)||'key-'+queryCount,name:'existing',existing_product_id:behavior.newResource?null:7,resource:{countryCode:req.data.countryCode||'USA',cityCode:req.data.countryCode==='CAN'?'CANTOR':'USACALLAX',businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:'35.00',currency:'CNY'}]});
     }
     if(req.url.endsWith('/import')) return reply({items:[{product_id:7,action:'preserved'}]});
     throw new Error('unexpected route');
@@ -177,9 +177,10 @@ async function preview(p) {
     assert.equal(calls.length,2);assert.equal(new Set(calls.map(c=>c.data.countryCode+':'+c.data.ispType+':'+c.data.tag)).size,2);
     assert.equal(calls.some(c=>Object.hasOwn(c.data,'businessType')),false);
   });
-  await test('C22 new import sends no prices, keeps custom name, links to native product configuration',async()=>{
+  await test('C22 new import sends no browser price, keeps custom name, shows upstream price and links to native configuration',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
     const row=p.get('rows').children[0];assert.equal(row.children.length,5);
+    assert.match(row.children[4].textContent,/CNY 35\.00.*30 天/);
     row.children[1].children[0].value='我的纽约线路';
     await p.get('import').listeners.click();
     const selected=p.calls.find(c=>c.url.endsWith('/import')).data.selected[0];

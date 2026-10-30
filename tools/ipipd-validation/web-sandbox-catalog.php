@@ -82,20 +82,20 @@ try {
     $groupId=(int)($options['groups'][0]['id']??0); sandboxCheck('S08 ordinary second-level group available',$groupId>0);
     $selected=[];
     foreach (array_slice($rows,0,2) as $row) {
-        $selected[]=['key'=>$row['key'],'name'=>'IPIPD SANDBOX TEST '.$row['resource']['cityCode'].' '.$row['resource']['businessType'],'prices'=>[30=>'20.00',60=>'38.00',90=>'54.00']];
+        $selected[]=['key'=>$row['key'],'name'=>'IPIPD SANDBOX TEST '.$row['resource']['cityCode'].' '.$row['resource']['businessType']];
     }
     $clientMenu=(int)($options['client_menus'][0]['id']??0);
     if (!$clientMenu) { throw new RuntimeException('Configure an IPIPD-compatible customer menu before sandbox import'); }
     $input=['preview_token'=>$preview['preview_token'],'product_group_id'=>$groupId,'client_menu_id'=>$clientMenu,'selected'=>$selected];
     $import=sandboxLocalHttp('POST','/gkctlrjs/v1/ipipd/server/'.$serverId.'/import',$input,$jwt);
     sandboxCheck('S09 REAL inventory imported via native HTTP product workflow',count($import['items']??[])===count($selected));
-    $report['currency_code']=$options['currency_code']; $report['test_retail_prices']=[30=>'20.00',60=>'38.00',90=>'54.00']; $report['products']=[];
+    $report['currency_code']=$options['currency_code']; $report['upstream_prices']=array_map(function($row){return ['price'=>$row['upstream_price']??null,'currency'=>$row['currency']??null];},$rows); $report['products']=[];
     foreach ($import['items'] as $item) {
         $id=(int)$item['product_id'];
-        $product=$pdo->query('SELECT id,name,hidden,stock_control,qty,auto_setup,rel_id FROM idcsmart_product WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
-        sandboxCheck('S10 imported product '.$id.' remains hidden zero-stock and nonautomatic',$product && (int)$product['hidden']===1 && (int)$product['qty']===0 && (int)$product['stock_control']===1 && (int)$product['auto_setup']===0 && (int)$product['rel_id']===$serverId);
+        $product=$pdo->query('SELECT id,name,hidden,stock_control,qty,auto_setup,rel_id,price,cycle FROM idcsmart_product WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
+        sandboxCheck('S10 imported product '.$id.' remains hidden, upstream-stocked, priced and nonautomatic',$product && (int)$product['hidden']===1 && (int)$product['qty']>0 && (int)$product['stock_control']===1 && (int)$product['auto_setup']===0 && (int)$product['rel_id']===$serverId && (float)$product['price']>0 && $product['cycle']==='30 天');
         $mapping=$pdo->query('SELECT resource,prices,available_count FROM idcsmart_module_ipipd_product WHERE product_id='.$id)->fetch(PDO::FETCH_ASSOC);
-        $report['products'][]=['id'=>$id,'name'=>$product['name'],'action'=>$item['action'],'resource'=>json_decode($mapping['resource'],true),'upstream_inventory_snapshot'=>(int)$mapping['available_count'],'hidden'=>true];
+        $report['products'][]=['id'=>$id,'name'=>$product['name'],'action'=>$item['action'],'price'=>$product['price'],'cycle'=>$product['cycle'],'resource'=>json_decode($mapping['resource'],true),'upstream_inventory_snapshot'=>(int)$mapping['available_count'],'hidden'=>true];
     }
     $again=sandboxLocalHttp('POST','/gkctlrjs/v1/ipipd/server/'.$serverId.'/import',$input,$jwt);
     sandboxCheck('S11 exact repeated import returns same products',$again===$import);

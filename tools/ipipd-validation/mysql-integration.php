@@ -7,7 +7,7 @@ namespace app\common\model {
         return new class { public function getName() { return 'admin'; } };
     }
     function configuration($key) {
-        $values=['auto_renew_in_advance_unit'=>'minute','auto_renew_in_advance_num'=>5];
+        $values=['auto_renew_in_advance_unit'=>'minute','auto_renew_in_advance_num'=>5,'currency_code'=>'CNY'];
         if (is_array($key)) { return array_fill_keys($key,0); }
         return $values[$key] ?? 0;
     }
@@ -28,6 +28,7 @@ namespace app\common\model {
 namespace {
     if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
     if (getenv('IPIPD_LOCAL_MYSQL_TEST')!=='1') { fwrite(STDERR,"Set IPIPD_LOCAL_MYSQL_TEST=1 for the isolated local fixture only.\n"); exit(2); }
+    function configuration($key) { return \app\common\model\configuration($key); }
     require dirname(__DIR__,2).'/vendor/autoload.php';
     define('WEB_ROOT',dirname(__DIR__,2).'/public/');
     spl_autoload_register(function ($class) {
@@ -103,6 +104,20 @@ namespace {
     $api=new ApiClient('https://api-sandbox.ipipd.com','fixture-app','fixture-secret',function () use (&$rows,&$transportCalls) {
         $transportCalls++;
         return ['status'=>200,'body'=>json_encode(['success'=>true,'code'=>'SUCCESS','data'=>$rows])];
+    },null,null,function ($url,$headers,$body) use (&$rows,&$transportCalls) {
+        $transportCalls++;
+        $query=json_decode($body,true);$records=[];
+        foreach($rows as $row){
+            if(($row['businessType'] ?? null)!==($query['businessType'] ?? null))continue;
+            if(isset($query['countryCode'])&&($row['countryCode'] ?? null)!==$query['countryCode'])continue;
+            if(isset($query['cityCode'])&&($row['cityCode'] ?? null)!==$query['cityCode'])continue;
+            $records[]=['id'=>'line-'.$row['cityCode'],'countryCode'=>$row['countryCode'],'cityCode'=>$row['cityCode'],
+                'businessTypeCode'=>$row['businessType'],'ispType'=>(int)$query['ispType'],'tag'=>$query['tag'],
+                'price'=>35,'currency'=>'CNY','quantity'=>(int)$row['availableCount'],'active'=>true];
+        }
+        return ['status'=>200,'body'=>json_encode(['success'=>true,'code'=>'SUCCESS','data'=>[
+            'current'=>(int)$query['current'],'size'=>(int)$query['size'],'total'=>count($records),'records'=>$records,
+        ]])];
     });
     $repo=new ThinkCatalogRepository(); $service=new CatalogService($api,$repo,5,1);
     $query=['countryCode'=>'USA','ispType'=>2,'tag'=>'NONE'];
@@ -128,14 +143,15 @@ namespace {
         Schema::install();
         sameDb((int)Db::name('module_ipipd_preview')->count(),1,'DDL reinstall preserves preview');
     });
-    $test('D03: actual native model creates hidden zero-stock nonautomatic product and notice link',function () use ($service,&$preview,&$result,$pdo,&$transportCalls) {
+    $test('D03: actual native model creates hidden upstream-priced stock nonautomatic product and notice link',function () use ($service,&$preview,&$result,$pdo,&$transportCalls) {
         $before=$transportCalls;
         $result=$service->import($preview['preview_token'],2,selectDb($preview));
         sameDb($transportCalls,$before,'import must never request upstream');
         $product=$pdo->query('SELECT * FROM fixture_product')->fetch(\PDO::FETCH_ASSOC);
-        foreach (['hidden'=>1,'stock_control'=>1,'qty'=>0,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
-        sameDb($product['price'],'0.00'); sameDb($product['cycle'],'30 天');
+        foreach (['hidden'=>1,'stock_control'=>1,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
+        sameDb($product['price'],'35.00'); sameDb($product['cycle'],'30 天');
         sameDb((int)Db::name('module_ipipd_product')->count(),1);
+        sameDb(json_decode(Db::name('module_ipipd_product')->value('prices'),true),[30=>'35.00']);
         sameDb((int)Db::name('product_notice_group_product')->count(),1);
     });
     $test('D04: exact repeat import is idempotent; changed intent rejected',function () use ($service,&$preview,&$result) {
@@ -143,6 +159,12 @@ namespace {
         $selection=selectDb($preview); $selection[0]['name']='Changed import intent';
         rejectedDb(function () use ($service,$preview,$selection) { $service->import($preview['preview_token'],2,$selection); });
         sameDb((int)Db::name('product')->count(),1);
+    });
+    $test('D14: upstream currency mismatch fails before creating a native product',function () use ($repo,$preview) {
+        $before=(int)Db::name('product')->count();
+        $item=$preview['rows'][0];$item['product_group_id']=2;$item['server_id']=5;$item['currency']='USD';
+        rejectedDb(function()use($repo,$item){$repo->createProduct($item);});
+        sameDb((int)Db::name('product')->count(),$before);
     });
     $test('D05: new preview preserves existing manual retail price and name',function () use ($service,$query) {
         Db::name('product')->where('rel_id',5)->update(['name'=>'Operator name','price'=>'87.65']);
@@ -254,7 +276,7 @@ namespace {
         $result=$service->import($token,2,$selected);sameDb(count($result['items']),2);
         sameDb($service->mergePreviews(array_reverse($tokens)),$token);sameDb($service->import($token,2,$selected),$result);
         sameDb((int)Db::name('product')->count(),$before['product']+2);
-        foreach($result['items'] as $item){$p=Db::name('product')->where('id',$item['product_id'])->find();sameDb((int)$p['hidden'],1);sameDb((int)$p['qty'],0);sameDb((int)$p['auto_setup'],0);}
+        foreach($result['items'] as $item){$p=Db::name('product')->where('id',$item['product_id'])->find();sameDb((int)$p['hidden'],1);sameDb(in_array((int)$p['qty'],[2,3],true),true);sameDb((int)$p['auto_setup'],0);sameDb($p['price'],'35.00');}
     });
     echo "MYSQL RESULT passed=$passed failed=$failed; isolated fixture database retained; no site changes or real upstream writes.\n";
     exit($failed ? 1 : 0);

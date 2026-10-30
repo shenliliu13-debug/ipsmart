@@ -1,4 +1,4 @@
-param([ValidateSet('Start','Test','Stop','Delivery','Recovery','Renewal')][string]$Action='Test')
+param([ValidateSet('Start','Test','Stop','Delivery','Recovery','Renewal','Lines','Reset')][string]$Action='Test')
 $ErrorActionPreference='Stop'
 $site='D:/ipipd-local-validation-runtime/web-test-20260908'
 $phpExe='D:/ipipd-local-validation-runtime/php73/php.exe'
@@ -7,7 +7,7 @@ $mysqlExe="$mysqlBase/bin/mysqld.exe"
 # IDCsmart 10.7.1 native customer queries use non-aggregated GROUP BY columns.
 # Dedicated fixture only: preserve all observed 5.7 strict modes except ONLY_FULL_GROUP_BY.
 $fixtureSqlMode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION'
-$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_SALES_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
+$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_CREDENTIAL_RESET_ENABLED','IPIPD_SALES_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
 $saved=@{}
 function Find-FixtureProcess($exe,$marker) {
     @(Get-CimInstance Win32_Process | Where-Object {
@@ -61,7 +61,7 @@ try {
             $null=Start-Process -WindowStyle Hidden -FilePath $mysqlExe -ArgumentList '--no-defaults',"--basedir=$mysqlBase",'--datadir=D:/ipipd-local-validation-runtime/mysql57-data','--bind-address=127.0.0.1','--port=33571',"--sql-mode=$fixtureSqlMode",'--skip-name-resolve','--log_syslog=0','--explicit-defaults-for-timestamp','--tls-version=TLSv1.2','--log-error=D:/ipipd-local-validation-runtime/mysql57-error.log' -PassThru
         }
         Wait-FixturePort 33571
-        if($Action -in @('Delivery','Recovery','Renewal')) {
+        if($Action -in @('Delivery','Recovery','Renewal','Lines','Reset')) {
             $keyPath='D:/ipipd-local-validation-runtime/sandbox-delivery-key.dpapi.xml'
             if(!(Test-Path -LiteralPath $keyPath)) { throw 'Existing delivery key missing; never replace it.' }
             $protected=Import-Clixml -LiteralPath $keyPath
@@ -73,8 +73,12 @@ try {
             try { $proxyTest.Connect('127.0.0.1',7890); $env:IPIPD_HTTP_PROXY='http://127.0.0.1:7890' } catch { }
             finally { $proxyTest.Dispose() }
             if($Action -in @('Recovery','Renewal')) { $env:IPIPD_RECOVERY_ENABLED='1' }
+            if($Action -eq 'Reset') { $env:IPIPD_CREDENTIAL_RESET_ENABLED='1' }
             # Renewal is read/quote only: NEVER set IPIPD_RENEWAL_WRITES_ENABLED here.
             if($Action -eq 'Renewal') { $env:IPIPD_RENEWAL_ENABLED='1' }
+            # Line/cart acceptance exposes quotes and native cart writes, but
+            # deliberately leaves the purchase-write gate closed.
+            if($Action -eq 'Lines') { $env:IPIPD_FULFILLMENT_ENABLED='1'; $env:IPIPD_SALES_ENABLED='1' }
             foreach($process in (Find-FixtureProcess $phpExe '127.0.0.1:18731')) {
                 if(!$process.CommandLine.Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing restart.' }
                 Stop-Process -Id $process.ProcessId
@@ -94,6 +98,9 @@ try {
             try { $rng.GetBytes($keyBytes) } finally { $rng.Dispose() }
             $env:IPIPD_CREDENTIAL_KEY=[Convert]::ToBase64String($keyBytes)
             $env:IPIPD_FULFILLMENT_ENABLED='1'; $env:IPIPD_SALES_ENABLED='1'
+            $proxyTest=New-Object Net.Sockets.TcpClient
+            try { $proxyTest.Connect('127.0.0.1',7890); $env:IPIPD_HTTP_PROXY='http://127.0.0.1:7890' } catch { }
+            finally { $proxyTest.Dispose() }
             $cartWeb=$null
             try {
                 $cartWeb=Start-FixtureWeb 18732
