@@ -1,14 +1,12 @@
 <section id="ipipd-renewal" data-host-id="{$ipipd_host_id}" style="padding:24px;background:white;margin-top:16px" aria-labelledby="ipipd-renewal-title">
   <h2 id="ipipd-renewal-title">手动续费</h2>
-  <p>仅支持到期前续费；不启用自动续费。付款不等于续费完成，上游确认后才延长到期时间。</p>
   <label for="ipipd-renewal-days">续费周期</label>
   <select id="ipipd-renewal-days"><option value="30">30 天</option><option value="60">60 天</option><option value="90">90 天</option></select>
   <button type="button" id="ipipd-renewal-quote">查询续费价格</button>
   <p id="ipipd-renewal-price"></p>
-  <button type="button" id="ipipd-renewal-create" disabled>确认生成续费账单（暂不扣款）</button>
+  <button type="button" id="ipipd-renewal-create" disabled>确认生成续费账单</button>
   <p id="ipipd-renewal-message" role="status" aria-live="polite"></p>
   <button type="button" id="ipipd-renewal-refresh">刷新续费记录</button>
   <ul id="ipipd-renewal-history"></ul>
-  <p>生成账单前会校验上游实例；同一产品有未完成续费时不能再次创建。付款请使用账单的原生支付入口。失败或结果不明时联系管理员，不要重复付款。</p>
 </section>
 <script defer src="/plugins/server/ipipd/template/client/renewal.js?v=20261028-defer1"></script>

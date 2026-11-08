@@ -4,7 +4,7 @@
   const root=document.getElementById('ipipd-renewal');if(!root||root.dataset.initialized)return;root.dataset.initialized='1';
   const el=n=>document.getElementById('ipipd-renewal-'+n),host=Number(root.dataset.hostId);
   let quote=null,key=null,busy=false,enabled=false,canBill=false;
-  const labels={unpaid:'待付款',ready:'已付款，等待续费',submitting:'续费提交中',processing:'上游处理中',uncertain:'结果待核实，请勿重复付款',manual_review:'需要管理员核实',failed_confirmed:'上游失败，请联系管理员处理款项',delivered:'续费已确认',cancelled:'已取消'};
+  const labels={unpaid:'待付款',ready:'已付款，等待续费',submitting:'续费提交中',processing:'处理中',uncertain:'结果待核实，请勿重复付款',manual_review:'需要管理员核实',failed_confirmed:'处理失败，请联系管理员处理款项',delivered:'续费已确认',cancelled:'已取消'};
   const message=t=>{el('message').textContent=t;};
   function controls(){el('days').disabled=busy||!enabled;el('quote').disabled=busy||!enabled;el('create').disabled=busy||!canBill||!quote;el('refresh').disabled=busy;}
   function invalidate(){quote=null;key=null;el('price').textContent='';controls();}
@@ -24,7 +24,7 @@
   el('quote').addEventListener('click',()=>run(async()=>{
     invalidate();const days=Number(el('days').value);const q=unwrap(await window.Axios.post('/ipipd/host/'+host+'/renewals/quote',{days}));
     if(q.host_id!==host||q.days!==days||!/^\d+\.\d{2}$/.test(q.price))throw new Error('报价无效');
-    quote=q;key=window.crypto.randomUUID();el('price').textContent=q.price+' '+q.currency+' / '+days+' 天；预计到期：'+new Date(q.expected_expiry*1000).toLocaleString()+'（以上游确认结果为准）';message(canBill?'价格已读取。生成账单前还会校验上游实例。':'价格已读取；收款仍未开放，不会生成账单或扣款。');
+    quote=q;key=window.crypto.randomUUID();el('price').textContent=q.price+' '+q.currency+' / '+days+' 天；预计到期：'+new Date(q.expected_expiry*1000).toLocaleString();message(canBill?'价格已读取。生成账单前还会校验产品状态。':'价格已读取；收款仍未开放，不会生成账单或扣款。');
   }));
   el('create').addEventListener('click',()=>run(async()=>{
     if(!quote||!canBill)return;

@@ -35,7 +35,7 @@
     var input = document.createElement('input'); input.type = 'radio'; input.name = name; input.value = value;
     input.checked = !!checked;
     var text = document.createElement('span'); text.className = 'ipipd-choice-text';
-    var title = document.createElement('span'); title.className = 'ipipd-choice-name'; title.textContent = titleText || '随机分配（上游选择）';
+    var title = document.createElement('span'); title.className = 'ipipd-choice-name'; title.textContent = titleText || '随机分配';
     var count = document.createElement('span'); count.className = 'ipipd-choice-stock'; count.textContent = stock === null ? '' : '可用：' + stock;
     text.appendChild(title); if (stock !== null) text.appendChild(count); card.appendChild(input); card.appendChild(text); group.appendChild(card);
   }
@@ -52,7 +52,7 @@
     var availableCidrs = selected && Array.isArray(selected.cidrs) ? selected.cidrs : [];
     var validCurrent = current === '' || availableCidrs.some(function (item) { return item.cidr === current; });
     var effective = validCurrent ? current : '';
-    clearGroup(cidr); choice(cidr, 'ipipd-cidr', '', '随机分配（上游选择）', null, effective === '');
+    clearGroup(cidr); choice(cidr, 'ipipd-cidr', '', '随机分配', null, effective === '');
     availableCidrs.forEach(function (item) {
       choice(cidr, 'ipipd-cidr', item.cidr, item.cidr, item.available_count, item.cidr === effective);
     });
@@ -84,7 +84,7 @@
     line._value = defaultTag || '';
     setDisabled(line, !options.length); refreshChoiceStyles(line);
     populateCidrs();
-    optionsStatus.textContent = options.length ? '已读取 ' + options.length + ' 条上游线路；网段库存随上游变化。' : '当前商品没有可用线路。';
+    optionsStatus.textContent = options.length ? '已读取 ' + options.length + ' 条线路；网段库存会随时变化。' : '当前商品没有可用线路。';
   }
   async function loadOptions() {
     try {
@@ -95,7 +95,7 @@
       populateLines(response.data.data);
       quote();
     } catch (_) {
-      optionsStatus.textContent = '上游线路暂时无法读取，请刷新页面重试。';
+      optionsStatus.textContent = '线路暂时无法读取，请刷新页面重试。';
       setDisabled(line, true); setDisabled(cidr, true); add.disabled = true;
       status.textContent = '当前线路不可用，暂不能购买。';
     }

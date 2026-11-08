@@ -5,7 +5,7 @@
   root.dataset.initialized = '1';
   var get = function (id) { return document.getElementById('ipipd-delivery-' + id); };
   var host = root.dataset.hostId, generation = 0, timer = null, available = false, resetAvailable = false;
-  var labels = {waiting_payment:'等待付款',ready:'等待采购处理',submitting:'采购请求处理中',processing:'上游正在开通',uncertain:'正在核实上游结果，请勿重复购买',manual_review:'等待人工核实（不是正在开通）',failed_confirmed:'上游未完成开通，请联系管理员',delivered:'已开通 · 连接信息已交付',local_review:'本地状态需要核实，请联系管理员'};
+  var labels = {waiting_payment:'等待付款',ready:'等待处理',submitting:'请求处理中',processing:'正在开通',uncertain:'结果待核实，请勿重复购买',manual_review:'等待人工核实（不是正在开通）',failed_confirmed:'开通未完成，请联系管理员',delivered:'已开通 · 连接信息已交付',local_review:'本地状态需要核实，请联系管理员'};
   function clear() {
     generation++;
     if (timer) window.clearTimeout(timer);
@@ -78,7 +78,7 @@
     get('reveal').disabled = true; get('reset').disabled = true;
     get('reset-confirm').hidden = true;
     get('reset-confirm-submit').disabled = true;
-    get('status').textContent = '正在重置上游账号密码…';
+    get('status').textContent = '正在重置账号密码…';
     try {
       unwrap(await window.Axios.post('/ipipd/host/' + host + '/credentials/reset', {}));
       if (current !== generation || document.hidden) return;

@@ -11,14 +11,14 @@ class RenewalController extends BaseController
             $id=$this->request->param('host_id');
             if(!is_scalar($id) || !preg_match('/^[1-9][0-9]{0,9}$/D',(string)$id) || (int)$id>2147483647 || get_client_id()<=0)throw new \DomainException('无效产品或登录身份');
             if(!RenewalRuntime::enabled()) {
-                if($action!=='history')throw new \DomainException('IPIPD 手动续费尚未开放');
+                if($action!=='history')throw new \DomainException('当前续费功能尚未开放');
                 return json(['status'=>200,'data'=>['enabled'=>false,'items'=>[]]],200,$headers);
             }
             $service=RenewalRuntime::service(); $client=(int)get_client_id();
             if($action==='history')$data=['enabled'=>true,'can_bill'=>RenewalRuntime::writes(),'items'=>$service->history((int)$id,$client)];
             else {
                 $body=$this->request->post(); $allowed=$action==='quote'?['days']:['days','request_key','expected_price'];
-                if(array_diff(array_keys($body),$allowed))throw new \DomainException('不接受客户端金额、实例或上游编号覆盖');
+                if(array_diff(array_keys($body),$allowed))throw new \DomainException('续费参数无效');
                 $days=$body['days']??null;
                 if(!is_scalar($days) || !in_array((string)$days,['30','60','90'],true))throw new \DomainException('无效续费周期');
                 $q=$service->quote((int)$id,$client,(int)$days);
@@ -28,7 +28,7 @@ class RenewalController extends BaseController
             }
             return json(['status'=>200,'data'=>$data],200,$headers);
         }catch(\DomainException $e){return json(['status'=>400,'msg'=>$e->getMessage()],200,$headers);}
-        catch(\UnexpectedValueException $e){return json(['status'=>400,'msg'=>'上游实例、到期时间或自动续费状态未通过校验，未生成账单。请联系管理员核实。'],200,$headers);}
+        catch(\UnexpectedValueException $e){return json(['status'=>400,'msg'=>'产品状态核验未通过，未生成账单。请联系管理员核实。'],200,$headers);}
         catch(\Throwable $e){return json(['status'=>400,'msg'=>'续费结果待核实，请刷新账单记录；不要重复付款。'],200,$headers);}
     }
     public function history(){return $this->run('history');}

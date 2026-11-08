@@ -21,7 +21,7 @@ class ProductOptionsController extends BaseController
             $mapping=Db::name('module_ipipd_product')->where('product_id',(int)$id)->find();
             $product=Db::name('product')->where('id',(int)$id)->find();
             if (!$mapping || !$product || $product['type']!=='server' || (int)$product['rel_id']!==(int)$mapping['server_id']) {
-                throw new \DomainException('IPIPD 商品不存在或接口已变更');
+                throw new \DomainException('商品暂不可用或配置已变化');
             }
             if ($product['pay_type']!=='recurring_prepayment' || (int)$product['auto_setup']!==0 ||
                 (int)$product['natural_month_prepaid']!==0 || (int)$product['hidden']!==0) {
@@ -33,9 +33,9 @@ class ProductOptionsController extends BaseController
                 throw new \DomainException('商品当前无库存');
             }
             $resource=json_decode($mapping['resource'],true);
-            if (!is_array($resource)) throw new \DomainException('IPIPD 商品资源映射无效');
+            if (!is_array($resource)) throw new \DomainException('商品配置无效');
             foreach (['countryCode','cityCode','businessType','ispType','tag'] as $field) {
-                if (!array_key_exists($field,$resource)) throw new \DomainException('IPIPD 商品资源映射无效');
+                if (!array_key_exists($field,$resource)) throw new \DomainException('商品配置无效');
             }
             $cacheKey='ipipd_public_options_v1_'.hash('sha256',(int)$id."\n".$mapping['resource']."\n".(string)($product['update_time']??''));
             $options=Cache::get($cacheKey);
