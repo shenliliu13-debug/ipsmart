@@ -2,7 +2,7 @@ param([ValidateSet('Prepare','Step','Inspect','Verify')][string]$Action='Inspect
 $ErrorActionPreference='Stop'
 $taskSite='D:/ipipd-local-validation-runtime/web-test-20260908'
 $taskPhp='D:/ipipd-local-validation-runtime/php73/php.exe'
-$taskNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_SANDBOX_RENEWAL_TEST','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_SALES_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED')
+$taskNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_SANDBOX_RENEWAL_TEST','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED')
 $taskSaved=@{};$taskWeb=$null
 try {
     foreach($taskName in $taskNames){$taskSaved[$taskName]=[Environment]::GetEnvironmentVariable($taskName,'Process');[Environment]::SetEnvironmentVariable($taskName,$null,'Process')}

@@ -170,7 +170,7 @@ try {
                 $r=cityHttp('GET','/console/v1/ipipd/host/'.$id.'/delivery',[],$jwt,18731);$d=$r['json']['data']??[];
                 $report['customer_delivery']=array_intersect_key($d,array_flip(['state','ip','port','expires_at','credentials_available']));
                 $r=cityHttp('POST','/console/v1/pay',['id'=>$order,'gateway'=>'credit'],$jwt);
-                cityCheck('repeated payment rejected while payment gates enabled',($r['json']['status']??0)===400&&getenv('IPIPD_SALES_ENABLED')==='1'&&getenv('IPIPD_PURCHASE_WRITES_ENABLED')==='1');
+                cityCheck('repeated payment rejected while purchase gate enabled',($r['json']['status']??0)===400&&getenv('IPIPD_PURCHASE_WRITES_ENABLED')==='1');
                 \server\ipipd\logic\PurchaseRuntime::paid($order);\server\ipipd\logic\PurchaseRuntime::service()->step($id);
                 cityCheck('replay keeps one attempt and debit',(int)$db::name('module_ipipd_operation')->where('host_id',$id)->value('attempts')===1&&(int)$db::name('client_credit')->where('order_id',$order)->where('type','Applied')->count()===1);
                 cityCheck('replay leaves balance ledger and order counts unchanged',$db::name('client')->where('id',$client['id'])->value('credit')===$creditBefore&&$db::name('client_credit')->where('order_id',$order)->where('type','Applied')->select()->toArray()===$debitsBefore&&$db::name('order')->where('client_id',$client['id'])->count()===$ordersBefore&&$db::name('module_ipipd_operation')->where('host_id',$id)->count()===$operationsBefore);

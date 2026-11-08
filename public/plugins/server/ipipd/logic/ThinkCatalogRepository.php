@@ -69,7 +69,7 @@ class ThinkCatalogRepository implements CatalogRepository
         $this->requireSuccess($model->updateServer(['id'=>$id,'auto_setup'=>0,'type'=>'server','rel_id'=>$item['server_id'],'show'=>0]));
         $this->requireSuccess($model->updateProduct(['id'=>$id,'name'=>$item['name'],'product_group_id'=>$item['product_group_id'],
             'description'=>'IPIPD 资源；按导入时上游价格初始化，管理员可在商品基本信息调整售价。库存查询不预留资源。',
-            'hidden'=>1,'stock_control'=>1,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
+            'hidden'=>0,'stock_control'=>1,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
             'price'=>$price,'upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
         // Explicit exact-day marker; public updateProduct has no natural_month_prepaid parameter.
         $model->where('id',$id)->update(['natural_month_prepaid'=>0]);

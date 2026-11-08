@@ -88,7 +88,7 @@ class PurchaseRuntime
         $owns=(bool)Db::name('host')->alias('h')->join('server s','s.id=h.server_id')->where('h.order_id',$orderId)->where('s.module','ipipd')->find();
         if (!$owns && (!self::enabled() || !Db::name('module_ipipd_snapshot')->where('order_id',$orderId)->find())) { return; }
         if (!CartQuote::enabled() || getenv('IPIPD_PURCHASE_WRITES_ENABLED')!=='1') {
-            return ['status'=>400,'msg'=>'IPIPD 履约、采购或销售已关闭，暂不能支付'];
+            return ['status'=>400,'msg'=>'IPIPD 履约或采购写入尚未启用，暂不能支付'];
         }
         try { self::service()->beforePayment($orderId); }
         catch (\Throwable $e) { return ['status'=>400,'msg'=>'IPIPD 订单快照、金额或接口状态不一致，请联系管理员核实后付款']; }

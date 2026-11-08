@@ -1,6 +1,6 @@
 # Bounded module-only scheduler acceptance. New isolated DB; NO recurring OS task installed.
 $ErrorActionPreference='Stop'
-$taskNames=@('IPIPD_SCHEDULER_FIXTURE','IPIPD_SCHEDULER_DB','IPIPD_CREDENTIAL_KEY','IPIPD_FULFILLMENT_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_SALES_ENABLED','IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED')
+$taskNames=@('IPIPD_SCHEDULER_FIXTURE','IPIPD_SCHEDULER_DB','IPIPD_CREDENTIAL_KEY','IPIPD_FULFILLMENT_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED')
 $taskSaved=@{}
 try {
     foreach($taskName in $taskNames){$taskSaved[$taskName]=[Environment]::GetEnvironmentVariable($taskName,'Process');[Environment]::SetEnvironmentVariable($taskName,$null,'Process')}

@@ -249,7 +249,7 @@ function run($test)
     });
     $test('M15: preview creates no products and stores no API secret',function () {
         list($service,$repo)=fixture(); $p=$service->preview(query());
-        eq(count($repo->products),0); eq($p['sales_enabled'],false);
+        eq(count($repo->products),0);
         eq(strpos(json_encode($repo->previews),'fixture-secret'),false);
         eq(isset($repo->previews[hash('sha256',$p['preview_token'])]),true);
     });
@@ -257,7 +257,7 @@ function run($test)
         list($service,$repo,$api,$clock,$calls)=fixture(); $p=$service->preview(query()); $s=selection($p);
         $s[0]['resource']=['cityCode'=>'FORGED'];$s[0]['upstream_price']='0.01';$s[0]['currency']='USD';
         $result=$service->import($p['preview_token'],2,$s);
-        eq($result['items'][0]['action'],'created_hidden'); eq(count($repo->products),1);
+        eq($result['items'][0]['action'],'created_published'); eq(count($repo->products),1);
         eq($repo->products[100]['resource']['cityCode'],'SFO'); eq(count($calls->items),1,'import never purchases');
         eq($repo->products[100]['upstream_price'],'35.00'); eq($repo->products[100]['currency'],'CNY');
         eq($repo->products[100]['prices'],[30=>'35.00']);

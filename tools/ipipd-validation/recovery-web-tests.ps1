@@ -11,7 +11,7 @@ $count=0
 function Test-Recovery($label,$condition) { if(!$condition) { throw $label }; $script:count++; Write-Output "PASS $label" }
 try {
     $options=Invoke-RestMethod -Uri "$base/ipipd/operations" -Headers $headers
-    Test-Recovery 'RW01 independent recovery gate enabled' ($options.status -eq 200 -and $options.data.recovery_enabled -eq $true -and $options.data.sales_enabled -eq $false)
+    Test-Recovery 'RW01 independent recovery gate enabled' ($options.status -eq 200 -and $options.data.recovery_enabled -eq $true -and $null -eq $options.data.sales_enabled)
     $uri="$base/ipipd/host/19/recover"
     $body=@{reason='Local acceptance: verify already delivered order, no new procurement';confirm=$true}|ConvertTo-Json
     $first=Invoke-WebRequest -UseBasicParsing -Method Post -Uri $uri -Headers $headers -ContentType 'application/json' -Body $body

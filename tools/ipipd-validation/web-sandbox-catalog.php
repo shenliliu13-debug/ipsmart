@@ -52,7 +52,7 @@ try {
     $data=sandboxLocalHttp('POST','/gkctlrjs/v1/login',['name'=>'local_admin','password'=>'LocalOnly-Test-2026!','remember_password'=>0]);
     sandboxCheck('S02 actual native administrator login',!empty($data['jwt'])); $jwt=$data['jwt'];
     $options=sandboxLocalHttp('GET','/gkctlrjs/v1/ipipd/options',[],$jwt);
-    sandboxCheck('S03 native module options available',isset($options['groups']) && ($options['sales_enabled']??true)===false);
+    sandboxCheck('S03 native module options available',isset($options['groups']) && !array_key_exists('sales_enabled',$options));
     $q=$pdo->prepare('SELECT id,url,username,password FROM idcsmart_server WHERE module=? AND name=?');
     $q->execute(['ipipd','IPIPD SANDBOX READONLY VALIDATION']); $existing=$q->fetch(PDO::FETCH_ASSOC);
     if ($existing && ($existing['url']!=='https://api-sandbox.ipipd.com' || ($appId && $existing['username']!==$appId))) { throw new RuntimeException('Existing source identity differs'); }

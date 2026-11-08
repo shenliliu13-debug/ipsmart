@@ -16,7 +16,6 @@ function page(type, api) {
   }
   const doc = {hidden:false,getElementById:id => nodes[id],addEventListener:(name,fn) => { events[name] = fn; }};
   if (type === 'order') {
-    nodes['ipipd-order'].dataset.salesEnabled = '1';
     const makeElement = () => ({value:'',textContent:'',children:[],className:'',classList:{toggle(name,on){if(on)this.className=name;else if(this.className===name)this.className='';}},appendChild(child){this.children.push(child);},setAttribute(){},querySelector(selector){if(selector==='input:checked') return this.children.find(child => child && child.type==='radio' && child.checked) || null; if(selector==='input') return this.children.find(child => child && child.type==='radio') || null; return null;},querySelectorAll(selector){if(selector==='input') return this.children.filter(child => child && child.type==='radio'); if(selector==='.ipipd-choice') return this.children; return [];}});
     doc.createElement = makeElement;
     for (const suffix of ['isp-type','line','cidr']) {

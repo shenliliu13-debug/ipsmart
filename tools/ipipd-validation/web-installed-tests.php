@@ -33,7 +33,7 @@ $r=httpLocal('GET',$admin.'/ipipd/options'); checkWeb('W02 module admin route de
 $r=httpLocal('POST',$admin.'/login',['name'=>'local_admin','password'=>'LocalOnly-Test-2026!','remember_password'=>0]);
 checkWeb('W03 real native administrator login',($r['json']['status']??0)===200 && !empty($r['json']['data']['jwt']),$r); $jwt=$r['json']['data']['jwt'];
 $r=httpLocal('POST',$admin.'/ipipd/initialize',[],$jwt); checkWeb('W04 authenticated module schema installation',($r['json']['status']??0)===200 && ($r['json']['data']['installed']??false),$r);
-$r=httpLocal('GET',$admin.'/ipipd/options',[],$jwt); checkWeb('W05 module options through actual middleware',($r['json']['status']??0)===200 && ($r['json']['data']['sales_enabled']??true)===false,$r);
+$r=httpLocal('GET',$admin.'/ipipd/options',[],$jwt); checkWeb('W05 module options through actual middleware',($r['json']['status']??0)===200 && !array_key_exists('sales_enabled',$r['json']['data']??[]),$r);
 $r=httpLocal('GET',$admin.'/ipipd/operations',[],$jwt); checkWeb('W06 operations route and no-store header',($r['json']['status']??0)===200 && stripos($r['headers'],'no-store')!==false,$r);
 $r=httpLocal('GET','/console/v1/ipipd/public/product/999999/options');
 checkWeb('W06A anonymous product-options route is public but rejects unknown products',($r['json']['status']??0)===400 && stripos($r['headers'],'no-store')!==false,$r);

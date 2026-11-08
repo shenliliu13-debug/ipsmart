@@ -24,7 +24,7 @@ class CatalogService
         $token=bin2hex(random_bytes(32)); $expires=call_user_func($this->clock)+600;
         $payload=['server_id'=>$this->serverId,'admin_id'=>$this->adminId,'fingerprint'=>$this->api->fingerprint(),'rows'=>$rows];
         $this->repo->savePreview(hash('sha256',$token),$payload,$expires);
-        return ['preview_token'=>$token,'expires_at'=>$expires,'rows'=>$rows,'sales_enabled'=>false];
+        return ['preview_token'=>$token,'expires_at'=>$expires,'rows'=>$rows];
     }
     /**
      * Capture the documented line price in the server-held preview. The
@@ -166,10 +166,10 @@ class CatalogService
                 $productId=$this->repo->createProduct($item);
                 $this->repo->saveMapping(['resource_key'=>$key,'server_id'=>$this->serverId,'product_id'=>$productId,
                     'resource'=>$item['resource'],'prices'=>$item['prices'],'available_count'=>$item['available_count']]);
-                $result[]=['key'=>$key,'product_id'=>$productId,'action'=>'created_hidden',
+                $result[]=['key'=>$key,'product_id'=>$productId,'action'=>'created_published',
                     'price'=>$item['upstream_price'],'currency'=>$item['currency']];
             }
-            $data=['items'=>$result,'sales_enabled'=>false];
+            $data=['items'=>$result];
             if ($menuId) { $data['client_menu']=$this->repo->attachClientMenu($this->serverId,array_column($result,'product_id'),$menuId); }
             $this->repo->completePreview($hash,['intent'=>$intent,'data'=>$data]);
             return $data;

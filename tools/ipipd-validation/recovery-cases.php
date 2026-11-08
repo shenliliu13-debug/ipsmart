@@ -86,7 +86,7 @@ $test('R06: held lease prevents a concurrent recovery; one delivery and purchase
 $test('R07: read-only delivery gate exposes owned credentials without enabling purchase or worker',function () use ($service,$gateway,$clock) {
     list($o,$h)=heldRecoveryP($service,$gateway,$clock); $service->recoverExisting($h,'fixture-admin','Sandbox',true);
     putenv('IPIPD_DELIVERY_READ_ENABLED=1'); putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
-    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_SALES_ENABLED'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
+    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
     try {
         eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),false);
         $reader=\server\ipipd\logic\PurchaseRuntime::reader();

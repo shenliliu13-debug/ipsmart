@@ -15,7 +15,7 @@ const Axios = async config => {
   else if(config.url.endsWith('/preview')) data={rows,preview_token:'c'.repeat(64),expires_at:9999999999};
   else if(config.url.endsWith('/import')) {
     if(config.data.selected.some(x=>!x.preserve && !x.prices[30])) throw {data:{msg:'必须设置 30 天零售价'}};
-    data={items:config.data.selected.map((x,i)=>({product_id:100+i,action:x.key===rows[1].key?'preserved':'created_hidden'}))};
+    data={items:config.data.selected.map((x,i)=>({product_id:100+i,action:x.key===rows[1].key?'preserved':'created_published'}))};
   } else if(config.url.endsWith('/initialize')) data={installed:true};
   else throw new Error('Unknown mock endpoint');
   return {data:{status:200,data}};

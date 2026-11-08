@@ -29,11 +29,10 @@ foreach (['missing','null','conflicting_isp','conflicting_autorenew','wrong_prox
         if (in_array($kind,['missing','null'],true)) { eqP(\think\facade\Db::name('module_ipipd_operation')->where('host_id',$h)->value('last_code'),'AUTORENEW_UNVERIFIED'); }
     });
 }
-$test('F23: native cart quote trusts database prices, exact days, single quantity and default closed gate',function () {
+$test('F23: native cart quote trusts database prices, exact days and single quantity without a separate sales gate',function () {
     $module=new \server\ipipd\Ipipd();
     $params=['product'=>['id'=>5,'rel_id'=>999],'custom'=>['days'=>60,'price'=>'0.01','cityCode'=>'FORGED'],'qty'=>1,'scene'=>'buy'];
-    putenv('IPIPD_SALES_ENABLED'); eqP($module->cartCalculatePrice($params)['status'],400);
-    putenv('IPIPD_SALES_ENABLED=1'); putenv('IPIPD_FULFILLMENT_ENABLED=1'); putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
+    putenv('IPIPD_FULFILLMENT_ENABLED=1'); putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
     $original=\think\facade\Db::name('product')->where('id',5)->find();
     \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
     try {
@@ -50,7 +49,7 @@ $test('F23: native cart quote trusts database prices, exact days, single quantit
         putenv('IPIPD_CREDENTIAL_KEY'); eqP($module->cartCalculatePrice($params)['status'],400);
     } finally {
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>$original['hidden'],'stock_control'=>$original['stock_control'],'qty'=>$original['qty']]);
-        putenv('IPIPD_SALES_ENABLED'); putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
+        putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
     }
 });
 $test('F24: native TaskWaitModel rejects unsupported IPIPD tasks before queue insertion',function () use ($service) {

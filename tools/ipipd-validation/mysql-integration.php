@@ -148,7 +148,7 @@ namespace {
         $result=$service->import($preview['preview_token'],2,selectDb($preview));
         sameDb($transportCalls,$before,'import must never request upstream');
         $product=$pdo->query('SELECT * FROM fixture_product')->fetch(\PDO::FETCH_ASSOC);
-        foreach (['hidden'=>1,'stock_control'=>1,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
+        foreach (['hidden'=>0,'stock_control'=>1,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
         sameDb($product['price'],'35.00'); sameDb($product['cycle'],'30 天');
         sameDb((int)Db::name('module_ipipd_product')->count(),1);
         sameDb(json_decode(Db::name('module_ipipd_product')->value('prices'),true),[30=>'35.00']);
@@ -243,7 +243,7 @@ namespace {
         $results=competingImports($dbName,[$p['preview_token'],$q['preview_token']]);
         sameDb($results[0]['items'][0]['product_id'],$results[1]['items'][0]['product_id']);
         $actions=[$results[0]['items'][0]['action'],$results[1]['items'][0]['action']]; sort($actions);
-        sameDb($actions,['created_hidden','preserved']);
+        sameDb($actions,['created_published','preserved']);
         sameDb((int)Db::name('product')->count(),$before+1);
     });
     $test('D11: overlong native product name is rejected before creating records',function () use ($service,$query,&$rows) {

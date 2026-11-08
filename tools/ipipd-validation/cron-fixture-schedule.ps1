@@ -1,7 +1,7 @@
 # Bounded, independent local acceptance timer. Never a persistent production scheduler.
 $ErrorActionPreference='Stop'
 $env:IPIPD_CRON_FIXTURE='1';$env:IPIPD_RENEWAL_ENABLED='1';$env:IPIPD_RENEWAL_WRITES_ENABLED='1'
-foreach($taskFlag in @('IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_SALES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED')){[Environment]::SetEnvironmentVariable($taskFlag,$null,'Process')}
+foreach($taskFlag in @('IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_NOTIFICATIONS_ENABLED')){[Environment]::SetEnvironmentVariable($taskFlag,$null,'Process')}
 $taskPhp='D:/ipipd-local-validation-runtime/php73/php.exe'
 $taskArgs=@('-c','D:/ipipd-local-validation-runtime/web-test-20260908/php-web.ini','-d','auto_prepend_file=D:/PR/tools/ipipd-validation/cron-fixture-boundary.php','-d','disable_functions=curl_exec,curl_multi_exec,fsockopen,stream_socket_client,mail','-d','allow_url_fopen=0')
 $taskState=(& $taskPhp @taskArgs 'D:/PR/tools/ipipd-validation/cron-fixture-state.php' Inspect | ConvertFrom-Json)

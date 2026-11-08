@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览，禁止销售）','version'=>'0.3.1']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.2']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -139,7 +139,6 @@ class Ipipd
     {
         $productId=(int)($params['product']['id'] ?? 0);
         \server\ipipd\logic\StockSync::refreshProduct($productId);
-        return ['template'=>'template/client/order.html','vars'=>['ipipd_product_id'=>$productId,
-            'ipipd_sales_enabled'=>\server\ipipd\logic\CartQuote::enabled() ? 1 : 0]];
+        return ['template'=>'template/client/order.html','vars'=>['ipipd_product_id'=>$productId]];
     }
 }

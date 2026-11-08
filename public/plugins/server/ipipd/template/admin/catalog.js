@@ -263,8 +263,8 @@
     const data = await request('post', 'server/' + state.serverId + '/import', {
       preview_tokens: Array.from(new Set(selectedRows.map(row => row.token))), product_group_id: element('group').value, client_menu_id: element('menu').value, selected
     });
-    message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_hidden'
-      ? '已创建隐藏商品，上游价 ' + item.currency + ' ' + item.price + ' / 30 天'
+    message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_published'
+      ? '已创建并上架商品，上游价 ' + item.currency + ' ' + item.price + ' / 30 天'
       : '保留已有商品')).join('\n'));
     element('imported-products').replaceChildren();
     for (const item of data.items) {

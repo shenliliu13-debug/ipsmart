@@ -14,14 +14,14 @@ $GLOBALS['ipipd_native_config']['website_url']='http://127.0.0.1';
 $GLOBALS['ipipd_cart_notices']=[];
 function cartFixtureP() {
     \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
-    putenv('IPIPD_FULFILLMENT_ENABLED=1'); putenv('IPIPD_SALES_ENABLED=1');
+    putenv('IPIPD_FULFILLMENT_ENABLED=1');
     putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
     putenv('IPIPD_PURCHASE_WRITES_ENABLED'); putenv('IPIPD_NOTIFICATIONS_ENABLED');
     $cart=new \app\home\model\CartModel(); $cart->clearCart([]); return $cart;
 }
 function cartCleanupP() {
     unset($GLOBALS['ipipd_cart_before_hook'],$GLOBALS['ipipd_cart_after_hook']);
-    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_SALES_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
+    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
 }
 function cartInputP($days=30) { return ['product_id'=>5,'qty'=>1,'config_options'=>['days'=>$days]]; }
 function countsCartP() {

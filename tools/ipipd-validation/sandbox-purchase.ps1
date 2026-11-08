@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $site='D:/ipipd-local-validation-runtime/web-test-20260908'
 $php='D:/ipipd-local-validation-runtime/php73/php.exe'
 $keyPath='D:/ipipd-local-validation-runtime/sandbox-delivery-key.dpapi.xml'
-$names=@('IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_SALES_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_SANDBOX_PURCHASE_TEST')
+$names=@('IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_SANDBOX_PURCHASE_TEST')
 $saved=@{}; $web=$null
 try {
     foreach($name in $names) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process'); [Environment]::SetEnvironmentVariable($name,$null,'Process') }
@@ -16,7 +16,7 @@ try {
     $protected=Import-Clixml -LiteralPath $keyPath
     $env:IPIPD_CREDENTIAL_KEY=[Net.NetworkCredential]::new('local',$protected).Password
     $env:IPIPD_FULFILLMENT_ENABLED='1'; $env:IPIPD_SANDBOX_PURCHASE_TEST='1'
-    if($Action -in @('Prepare','Step')) { $env:IPIPD_SALES_ENABLED='1'; $env:IPIPD_PURCHASE_WRITES_ENABLED='1' }
+    if($Action -in @('Prepare','Step')) { $env:IPIPD_PURCHASE_WRITES_ENABLED='1' }
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,18733)
     try { $listener.Start() } finally { $listener.Stop() }
     $web=Start-Process -WindowStyle Hidden -FilePath $php -ArgumentList '-c',"$site/php-web.ini",'-S','127.0.0.1:18733','-t',"$site/public","$site/router.php" -WorkingDirectory "$site/public" -RedirectStandardOutput "$site/purchase-web-out.log" -RedirectStandardError "$site/purchase-web-error.log" -PassThru

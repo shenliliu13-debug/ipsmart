@@ -23,7 +23,7 @@ class OperationsController extends BaseController
             $rows=Db::name('module_ipipd_operation')->alias('o')->join('module_ipipd_snapshot s','s.host_id=o.host_id')
                 ->field('o.host_id,s.order_id,s.client_id,s.server_id,o.external_no,o.upstream_no,o.state,o.attempts,o.polls,o.next_at,o.last_code,o.updated_at')
                 ->order('o.updated_at','desc')->limit(100)->select()->toArray();
-            return json(['status'=>200,'data'=>['items'=>$rows,'limit'=>100,'sales_enabled'=>false,'recovery_enabled'=>PurchaseRuntime::recoveryEnabled()]],200,['Cache-Control'=>'no-store']);
+            return json(['status'=>200,'data'=>['items'=>$rows,'limit'=>100,'recovery_enabled'=>PurchaseRuntime::recoveryEnabled()]],200,['Cache-Control'=>'no-store']);
         } catch (\Throwable $e) { return json(['status'=>400,'msg'=>'履约表尚未就绪或查询失败']); }
     }
     public function recover()

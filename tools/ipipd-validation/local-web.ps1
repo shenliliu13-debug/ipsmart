@@ -7,7 +7,7 @@ $mysqlExe="$mysqlBase/bin/mysqld.exe"
 # IDCsmart 10.7.1 native customer queries use non-aggregated GROUP BY columns.
 # Dedicated fixture only: preserve all observed 5.7 strict modes except ONLY_FULL_GROUP_BY.
 $fixtureSqlMode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION'
-$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_CREDENTIAL_RESET_ENABLED','IPIPD_SALES_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
+$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_CREDENTIAL_RESET_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
 $saved=@{}
 function Find-FixtureProcess($exe,$marker) {
     @(Get-CimInstance Win32_Process | Where-Object {
@@ -78,7 +78,7 @@ try {
             if($Action -eq 'Renewal') { $env:IPIPD_RENEWAL_ENABLED='1' }
             # Line/cart acceptance exposes quotes and native cart writes, but
             # deliberately leaves the purchase-write gate closed.
-            if($Action -eq 'Lines') { $env:IPIPD_FULFILLMENT_ENABLED='1'; $env:IPIPD_SALES_ENABLED='1' }
+            if($Action -eq 'Lines') { $env:IPIPD_FULFILLMENT_ENABLED='1' }
             foreach($process in (Find-FixtureProcess $phpExe '127.0.0.1:18731')) {
                 if(!$process.CommandLine.Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing restart.' }
                 Stop-Process -Id $process.ProcessId
@@ -97,7 +97,7 @@ try {
             $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
             try { $rng.GetBytes($keyBytes) } finally { $rng.Dispose() }
             $env:IPIPD_CREDENTIAL_KEY=[Convert]::ToBase64String($keyBytes)
-            $env:IPIPD_FULFILLMENT_ENABLED='1'; $env:IPIPD_SALES_ENABLED='1'
+            $env:IPIPD_FULFILLMENT_ENABLED='1'
             $proxyTest=New-Object Net.Sockets.TcpClient
             try { $proxyTest.Connect('127.0.0.1',7890); $env:IPIPD_HTTP_PROXY='http://127.0.0.1:7890' } catch { }
             finally { $proxyTest.Dispose() }

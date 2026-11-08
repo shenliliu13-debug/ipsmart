@@ -4,7 +4,6 @@
   if (!root || root.dataset.initialized) return;
   root.dataset.initialized = '1';
   var id = root.dataset.productId, sequence = 0, accepted = false, adding = false;
-  var salesEnabled = root.dataset.salesEnabled === '1';
   var status = document.getElementById('ipipd-order-price');
   var optionsStatus = document.getElementById('ipipd-order-options-status');
   var region = document.getElementById('ipipd-order-region');
@@ -94,11 +93,6 @@
       populateResource(response.data.data);
       populateIspTypes(response.data.data);
       populateLines(response.data.data);
-      if (!salesEnabled) {
-        status.textContent = '线路可正常展示；当前 IPIPD 销售开关关闭，不能加入购物车。';
-        add.disabled = true;
-        return;
-      }
       quote();
     } catch (_) {
       optionsStatus.textContent = '上游线路暂时无法读取，请刷新页面重试。';
@@ -125,9 +119,9 @@
       }
     }
   }
-  line.addEventListener('change', function () { line._value = valueOf(line); refreshChoiceStyles(line); populateCidrs(); if (salesEnabled) quote(); });
-  ispTypeGroup.addEventListener('change', function () { ispTypeGroup._value=valueOf(ispTypeGroup); refreshChoiceStyles(ispTypeGroup); isp.textContent=(typeOptions.find(function(item){return Number(item.isp_type)===Number(ispTypeGroup._value);})||{}).isp_name||'—'; populateLines({}); if (salesEnabled) quote(); });
-  cidr.addEventListener('change', function () { cidr._value = valueOf(cidr); refreshChoiceStyles(cidr); if (salesEnabled) quote(); });
+  line.addEventListener('change', function () { line._value = valueOf(line); refreshChoiceStyles(line); populateCidrs(); quote(); });
+  ispTypeGroup.addEventListener('change', function () { ispTypeGroup._value=valueOf(ispTypeGroup); refreshChoiceStyles(ispTypeGroup); isp.textContent=(typeOptions.find(function(item){return Number(item.isp_type)===Number(ispTypeGroup._value);})||{}).isp_name||'—'; populateLines({}); quote(); });
+  cidr.addEventListener('change', function () { cidr._value = valueOf(cidr); refreshChoiceStyles(cidr); quote(); });
   add.addEventListener('click', async function () {
     if (!accepted || adding) return;
     adding = true; add.disabled = true;

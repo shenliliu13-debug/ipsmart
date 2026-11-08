@@ -35,7 +35,7 @@ class CatalogController extends BaseController
                 'groups'=>Db::name('product_group')->alias('g')->leftJoin('product_group parent','parent.id=g.parent_id')->where('g.parent_id','>',0)->whereNotIn('g.type',['domain','ssl'])->field('g.id,g.name,g.parent_id,parent.name parent_name')->select()->toArray(),
                 'client_menus'=>\server\ipipd\logic\ClientMenu::options(),
                 'mapped_products'=>\server\ipipd\logic\ClientMenu::mappedProducts(),
-                'currency_code'=>configuration('currency_code'),'sales_enabled'=>false];
+                'currency_code'=>configuration('currency_code')];
         });
     }
     public function initializeSchema()

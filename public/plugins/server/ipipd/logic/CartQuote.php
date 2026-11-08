@@ -10,7 +10,9 @@ class CartQuote
 {
     public static function enabled()
     {
-        return PurchaseRuntime::enabled() && getenv('IPIPD_SALES_ENABLED')==='1';
+        // Imported products follow the native IDCsmart sale state. There is no
+        // separate IPIPD sales switch; fulfillment remains independently gated.
+        return PurchaseRuntime::enabled();
     }
     public function calculate(array $params)
     {
