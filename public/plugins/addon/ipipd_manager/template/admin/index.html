@@ -2,7 +2,7 @@
 <div id="content">
   <div id="ipipd-manager">
     <header class="ipipd-manager-header">
-      <h1>IPIPD 上游管理</h1>
+      <h1>IPIPD 上游管理 <span id="ipipd-module-version" class="ipipd-version-badge" title="当前已安装模块版本">版本读取中…</span></h1>
       <p>配置上游接口 → 查询目录 → 选择商品分组与客户栏目 → 导入隐藏商品</p>
       <nav aria-label="IPIPD 管理快捷入口">
         <a href="/{$template_catalog}/server.htm">新增 / 编辑接口（原生）</a>
@@ -13,6 +13,20 @@
       <section id="ipipd-updater" style="margin-top:16px;padding:16px;border:1px solid #d9e2f0;border-radius:6px;background:#f8fbff">
         <strong>IPIPD 模块升级</strong>
         <p id="ipipd-update-status">点击检查 GitHub 私有仓库是否有新版本。</p>
+        <div class="ipipd-token-summary">
+          <span id="ipipd-token-status">正在读取 GitHub 配置…</span>
+          <button id="ipipd-token-toggle" type="button">配置key</button>
+        </div>
+        <div id="ipipd-token-editor" class="ipipd-token-editor" hidden>
+          <label for="ipipd-github-token">GitHub 私有仓库只读 Token</label>
+          <input id="ipipd-github-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="github_pat_… 或 ghp_…" />
+          <p>请使用仅授权目标私有仓库、Contents 权限为 Read-only 的 Token。保存后仅在服务器端加密存放，不会显示完整内容。</p>
+          <div class="ipipd-token-actions">
+            <button id="ipipd-token-save" type="button">加密保存</button>
+            <button id="ipipd-token-cancel" type="button">取消</button>
+            <button id="ipipd-token-clear" type="button" hidden>清除已保存 Token</button>
+          </div>
+        </div>
         <button id="ipipd-update-check" type="button">检查更新</button>
         <button id="ipipd-update-apply" type="button" disabled>升级模块</button>
       </section>
@@ -24,15 +38,51 @@
 </div>
 <script>
 (function(){
-  var status=document.getElementById('ipipd-update-status'), check=document.getElementById('ipipd-update-check'), apply=document.getElementById('ipipd-update-apply'), pending=null;
-  function call(method,path){
+  var status=document.getElementById('ipipd-update-status'), check=document.getElementById('ipipd-update-check'), apply=document.getElementById('ipipd-update-apply'), versionBadge=document.getElementById('ipipd-module-version'), pending=null;
+  var tokenStatus=document.getElementById('ipipd-token-status'), tokenToggle=document.getElementById('ipipd-token-toggle'), tokenEditor=document.getElementById('ipipd-token-editor');
+  var tokenInput=document.getElementById('ipipd-github-token'), tokenSave=document.getElementById('ipipd-token-save'), tokenCancel=document.getElementById('ipipd-token-cancel'), tokenClear=document.getElementById('ipipd-token-clear');
+  function call(method,path,data){
     var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
     var jwt=window.localStorage ? window.localStorage.getItem('backJwt') : '';
     if(jwt) headers.Authorization='Bearer '+jwt;
-    return fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/'+path,{method:method,headers:headers,credentials:'same-origin'}).then(function(r){
+    var options={method:method,headers:headers,credentials:'same-origin'};
+    if(data!==undefined){headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
+    return fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/'+path,options).then(function(r){
       return r.json().catch(function(){return {status:r.status,msg:'后台响应无效（HTTP '+r.status+'）'};});
     });
   }
+  function renderTokenStatus(data){
+    var source=data.source||'none';
+    tokenStatus.textContent=data.message+(data.hint?'（尾号 '+data.hint+'）':'');
+    tokenStatus.classList.toggle('is-ready',!!data.configured);
+    tokenStatus.classList.toggle('is-error',source==='invalid');
+    tokenToggle.textContent=data.configured?'更新key':'配置key';
+    tokenClear.hidden=source!=='admin';
+  }
+  function loadTokenStatus(){
+    call('GET','update/token').then(function(r){if(r.status!==200)throw new Error(r.msg||'GitHub 配置读取失败');renderTokenStatus(r.data);}).catch(function(e){tokenStatus.textContent=e.message||'GitHub 配置读取失败';tokenStatus.classList.add('is-error');});
+  }
+  tokenToggle.addEventListener('click',function(){tokenEditor.hidden=!tokenEditor.hidden;if(!tokenEditor.hidden)tokenInput.focus();});
+  tokenCancel.addEventListener('click',function(){tokenInput.value='';tokenEditor.hidden=true;});
+  tokenSave.addEventListener('click',function(){
+    var token=tokenInput.value.trim();
+    if(!token){tokenStatus.textContent='请填写 GitHub Token。';tokenStatus.classList.add('is-error');return;}
+    tokenSave.disabled=true;tokenInput.value='';
+    call('POST','update/token',{token:token}).then(function(r){if(r.status!==200)throw new Error(r.msg||'GitHub Token 保存失败');renderTokenStatus(r.data);tokenEditor.hidden=true;pending=null;apply.disabled=true;status.textContent='GitHub Token 已加密保存，正在检查更新…';setTimeout(function(){if(!check.disabled)check.click();},50);}).catch(function(e){tokenStatus.textContent=e.message||'GitHub Token 保存失败';tokenStatus.classList.add('is-error');}).finally(function(){tokenSave.disabled=false;tokenInput.value='';});
+  });
+  tokenClear.addEventListener('click',function(){
+    tokenClear.disabled=true;
+    call('POST','update/token/clear').then(function(r){if(r.status!==200)throw new Error(r.msg||'GitHub Token 清除失败');renderTokenStatus(r.data);pending=null;apply.disabled=true;status.textContent='已清除后台保存的 GitHub Token。';}).catch(function(e){tokenStatus.textContent=e.message||'GitHub Token 清除失败';tokenStatus.classList.add('is-error');}).finally(function(){tokenClear.disabled=false;});
+  });
+  call('GET','version').then(function(r){
+    if(r.status!==200||!r.data||!r.data.version)throw new Error(r.msg||'版本读取失败');
+    versionBadge.textContent='v'+r.data.version;
+    versionBadge.setAttribute('data-version',r.data.version);
+  }).catch(function(){
+    versionBadge.textContent='版本未知';
+    versionBadge.classList.add('is-error');
+  });
+  loadTokenStatus();
   check.addEventListener('click',function(){check.disabled=true;status.textContent='正在检查 GitHub Release…';call('GET','update/check').then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;});});
   apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录，确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
 })();

@@ -17,6 +17,10 @@ Route::group(DIR_ADMIN.'/v1/ipipd',function () {
     Route::post('host/:host_id/recover','\\server\\ipipd\\controller\\admin\\OperationsController@recover');
     Route::post('client_menu',$controller.'createClientMenu');
     Route::post('server/:server_id/client_menu',$controller.'assignClientMenu');
+    Route::get('version','\\server\\ipipd\\controller\\admin\\UpdateController@version');
+    Route::get('update/token','\\server\\ipipd\\controller\\admin\\UpdateController@tokenStatus');
+    Route::post('update/token','\\server\\ipipd\\controller\\admin\\UpdateController@saveToken');
+    Route::post('update/token/clear','\\server\\ipipd\\controller\\admin\\UpdateController@clearToken');
     Route::get('update/check','\\server\\ipipd\\controller\\admin\\UpdateController@check');
     Route::post('update/apply','\\server\\ipipd\\controller\\admin\\UpdateController@apply');
 })->middleware(\app\http\middleware\CheckAdmin::class);

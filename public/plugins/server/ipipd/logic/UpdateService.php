@@ -2,8 +2,9 @@
 namespace server\ipipd\logic;
 
 /**
- * Private GitHub Release updater. The token is read only from the PHP-FPM
- * environment; it is never returned to the browser or written to a package.
+ * Private GitHub Release updater. The token comes from an administrator-saved
+ * encrypted runtime file or the PHP-FPM environment. It is never returned to
+ * the browser or written to a package.
  */
 class UpdateService
 {
@@ -24,11 +25,7 @@ class UpdateService
     }
     private static function token()
     {
-        $token=getenv('IPIPD_UPDATE_GITHUB_TOKEN');
-        if (!is_string($token) || !preg_match('/^(?:github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})$/D',$token)) {
-            throw new \DomainException('未配置 GitHub 私有仓库只读 Token');
-        }
-        return $token;
+        return UpdateTokenStore::read();
     }
     private static function request($url,$accept='application/vnd.github+json')
     {

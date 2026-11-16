@@ -5,7 +5,7 @@
 - `public/plugins/server/ipipd`：IPIPD 服务模块，负责接口、目录导入、原生主机同步和只读异常检测。
 - `public/plugins/addon/ipipd_manager`：后台入口插件，负责“IPIPD 上游管理”菜单。
 
-当前版本为 `0.3.4` 开发预览版。新商品使用上游 30 天价格直接上架，价格展示和结算沿用 IDCsmart 原生商品能力；采购、自动交付写入、续费写入和通知按独立运行开关控制。
+当前版本为 `0.3.5` 开发预览版。新商品使用上游 30 天价格直接上架，价格展示和结算沿用 IDCsmart 原生商品能力；采购、自动交付写入、续费写入和通知按独立运行开关控制。管理页会显示当前模块版本，并支持直接加密保存 GitHub 私有仓库只读 Token。
 
 ## 部署前
 
@@ -41,14 +41,16 @@
 
 IPIPD 不使用 IDCsmart 官方应用市场，而是读取指定 GitHub 私有仓库的最新 Release。仓库默认是 `shenliliu13-debug/ipsmart`，Release 资产必须命名为 `ipipd-X.Y.Z.zip`，并且 GitHub API 能返回 SHA256 digest。
 
-在宝塔 PHP-FPM 运行环境中配置以下环境变量（Token 只读权限即可，不能写入代码或前端）：
+推荐直接在后台“IPIPD 上游管理 → IPIPD 模块升级”点击“配置key”，填写仅授权目标私有仓库且 `Contents` 权限为 `Read-only` 的 Token。Token 会使用站点唯一标识派生的密钥加密保存到 `runtime/ipipd-update/github-token.v1`，页面和接口只返回脱敏尾号，不写入源码、安装包或日志；后续可点击“更新key”替换或清除。
+
+仍兼容在宝塔 PHP-FPM 运行环境中配置以下环境变量：
 
 ```text
 IPIPD_UPDATE_GITHUB_REPO=shenliliu13-debug/ipsmart
 IPIPD_UPDATE_GITHUB_TOKEN=你的只读Token
 ```
 
-登录后台的“IPIPD 上游管理”，点击“检查更新”，确认版本后点击“升级模块”。升级器只处理 `public/plugins/server/ipipd` 和 `public/plugins/addon/ipipd_manager`，会在 `runtime/ipipd-update/backup-*` 保存升级前备份，不会覆盖 IDCsmart 核心、接口密码、订单或模块业务表。升级包必须经过 HTTPS、版本和 SHA256 校验；失败时不会标记为升级成功。
+登录后台的“IPIPD 上游管理”，点击“检查更新”，确认版本后点击“升级模块”。升级器只处理 `public/plugins/server/ipipd` 和 `public/plugins/addon/ipipd_manager`，会在 `runtime/ipipd-update/backup-*` 保存升级前备份，不会覆盖 IDCsmart 核心、接口密码、订单、模块业务表或后台保存的加密 Token。升级包必须经过 HTTPS、版本和 SHA256 校验；失败时不会标记为升级成功。
 
 发布新版本时，在 GitHub 创建 Release 并上传符合命名规则的 ZIP。升级后如新增模块表，再点击页面原有的“初始化 / 补建模块表”；该操作只补建，不删除历史数据。
 

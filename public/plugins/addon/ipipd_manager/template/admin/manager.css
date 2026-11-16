@@ -1,6 +1,19 @@
 #ipipd-manager{min-width:0;max-width:100%;background:#fff;border-radius:8px;color:#263244;font:14px/1.6 system-ui,sans-serif}
 #ipipd-manager .ipipd-manager-header{padding:24px 24px 0}
 #ipipd-manager h1{font-size:24px;margin:0 0 8px}
+#ipipd-manager .ipipd-version-badge{display:inline-flex;align-items:center;margin-left:8px;padding:2px 8px;border:1px solid #b8c9df;border-radius:999px;background:#eef5ff;color:#245b9e;font-size:12px;font-weight:600;line-height:20px;vertical-align:middle;white-space:nowrap}
+#ipipd-manager .ipipd-version-badge.is-error{border-color:#e6c6c6;background:#fff2f2;color:#a33}
+#ipipd-manager .ipipd-token-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}
+#ipipd-manager #ipipd-token-status{color:#5b6b80;font-size:13px;overflow-wrap:anywhere}
+#ipipd-manager #ipipd-token-status.is-ready{color:#24704a}
+#ipipd-manager #ipipd-token-status.is-error{color:#a33}
+#ipipd-manager .ipipd-token-editor{margin:12px 0;padding:14px;border:1px solid #d9e2f0;border-radius:6px;background:#fff}
+#ipipd-manager .ipipd-token-editor label{display:block;margin-bottom:6px;font-weight:600}
+#ipipd-manager .ipipd-token-editor input{box-sizing:border-box;width:100%;max-width:620px;padding:8px 10px;border:1px solid #b8c5d6;border-radius:4px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+#ipipd-manager .ipipd-token-editor p{margin:8px 0;color:#5b6b80;font-size:12px}
+#ipipd-manager .ipipd-token-actions{display:flex;gap:8px;flex-wrap:wrap}
+#ipipd-manager button{padding:6px 12px;border:1px solid #9fb3cc;border-radius:4px;background:#fff;color:#245b9e;cursor:pointer}
+#ipipd-manager button:disabled{cursor:not-allowed;opacity:.55}
 #ipipd-manager nav{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
 #ipipd-manager nav a{display:inline-block;padding:8px 12px;border:1px solid #ccd6e4;border-radius:5px;color:#0052d9;text-decoration:none;background:#f6f9fd}
 #ipipd-manager nav a:focus-visible{outline:3px solid #7db7ff}

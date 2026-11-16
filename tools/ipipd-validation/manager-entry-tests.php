@@ -4,8 +4,8 @@ if (PHP_SAPI!=='cli' || getenv('IPIPD_TEST_MANAGER')!=='1') { exit(2); }
 ini_set('display_errors','0'); $stage='bootstrap'; $passed=0;
 function managerCheck($name,$ok) { global $stage,$passed; $stage=$name; if(!$ok) throw new RuntimeException('check'); $passed++; echo 'PASS '.$name.PHP_EOL; }
 function managerHttp($method,$path,$data=[],$jwt='') {
-    $allowed=['GET'=>['/gkctlrjs/v1/menu','/gkctlrjs/v1/ipipd/options','/gkctlrjs/plugin/ipipd_manager/index.htm'],
-        'POST'=>['/gkctlrjs/v1/login','/gkctlrjs/v1/plugin/addon/IpipdManager']];
+    $allowed=['GET'=>['/gkctlrjs/v1/menu','/gkctlrjs/v1/ipipd/options','/gkctlrjs/v1/ipipd/version','/gkctlrjs/v1/ipipd/update/token','/gkctlrjs/plugin/ipipd_manager/index.htm'],
+        'POST'=>['/gkctlrjs/v1/login','/gkctlrjs/v1/plugin/addon/IpipdManager','/gkctlrjs/v1/ipipd/update/token','/gkctlrjs/v1/ipipd/update/token/clear']];
     if (getenv('IPIPD_TEST_MANAGER_IMPORT')==='1') {
         $allowed['POST'][]='/gkctlrjs/v1/ipipd/server/7/preview';
         $allowed['POST'][]='/gkctlrjs/v1/ipipd/server/7/import';
@@ -37,6 +37,20 @@ try {
     $r=managerHttp('GET','/gkctlrjs/plugin/ipipd_manager/index.htm',[],$jwt);
     managerCheck('native addon view renders shared catalog without product context',$r['http']===200 && strpos($r['text'],'id="ipipd-catalog"')!==false && strpos($r['text'],'data-server-id="0"')!==false);
     managerCheck('native configuration and product links are present',strpos($r['text'],'/gkctlrjs/server.htm')!==false && strpos($r['text'],'/gkctlrjs/product.htm')!==false);
+    managerCheck('module version badge is rendered beside the manager title',strpos($r['text'],'id="ipipd-module-version"')!==false);
+    $r=managerHttp('GET','/gkctlrjs/v1/ipipd/version',[],$jwt);
+    $currentVersion=(string)($r['json']['data']['version']??'');
+    managerCheck('authenticated module version endpoint returns a semantic version',($r['json']['status']??0)===200 && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/D',$currentVersion)===1);
+    $r=managerHttp('GET','/gkctlrjs/v1/ipipd/update/token',[],$jwt);
+    managerCheck('github token status never returns a secret or repository name',($r['json']['status']??0)===200 && !isset($r['json']['data']['token']) && !isset($r['json']['data']['repo']) && isset($r['json']['data']['configured']));
+    $fakeToken='github_pat_'.str_repeat('A',64);
+    $r=managerHttp('POST','/gkctlrjs/v1/ipipd/update/token',['token'=>$fakeToken],$jwt);
+    managerCheck('github token can be saved from the admin page',($r['json']['status']??0)===200 && ($r['json']['data']['configured']??false)===true && ($r['json']['data']['source']??'')==='admin');
+    $tokenFile='D:/ipipd-local-validation-runtime/web-test-20260908/runtime/ipipd-update/github-token.v1';
+    managerCheck('saved github token is encrypted at rest',is_file($tokenFile) && strpos((string)file_get_contents($tokenFile),$fakeToken)===false);
+    $r=managerHttp('POST','/gkctlrjs/v1/ipipd/update/token/clear',[],$jwt);
+    clearstatcache(true,$tokenFile);
+    managerCheck('saved github token can be cleared',($r['json']['status']??0)===200 && !is_file($tokenFile));
     $r=managerHttp('GET','/gkctlrjs/v1/ipipd/options',[],$jwt);
     managerCheck('manager options contain source groups and customer menus',($r['json']['status']??0)===200 && !empty($r['json']['data']['servers']) && !empty($r['json']['data']['groups']) && !empty($r['json']['data']['client_menus']));
     $options=$r['json']['data'];
@@ -62,6 +76,8 @@ try {
         managerCheck('same import token replay is idempotent',($r['json']['status']??0)===200 && ($r['json']['data']??null)===$import);
     }
     $r=managerHttp('GET','/gkctlrjs/v1/ipipd/options'); managerCheck('anonymous catalog API denied',in_array($r['json']['status']??0,[401,403],true));
+    $r=managerHttp('GET','/gkctlrjs/v1/ipipd/version'); managerCheck('anonymous module version API denied',in_array($r['json']['status']??0,[401,403],true));
+    $r=managerHttp('GET','/gkctlrjs/v1/ipipd/update/token'); managerCheck('anonymous github token configuration denied',in_array($r['json']['status']??0,[401,403],true));
     foreach($before as $table=>$rows) {
         $after=$pdo->query('SELECT * FROM idcsmart_'.$table.' ORDER BY 1')->fetchAll(PDO::FETCH_ASSOC);
         if($table==='menu') { $ids=array_column($rows,'id'); $after=array_values(array_filter($after,function($r)use($ids){return in_array($r['id'],$ids,true);})); }
