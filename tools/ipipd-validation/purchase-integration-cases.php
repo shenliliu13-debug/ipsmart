@@ -32,7 +32,7 @@ foreach (['missing','null','conflicting_isp','conflicting_autorenew','wrong_prox
 $test('F23: native cart quote trusts database prices, exact days and single quantity without a separate sales gate',function () {
     $module=new \server\ipipd\Ipipd();
     $params=['product'=>['id'=>5,'rel_id'=>999],'custom'=>['days'=>60,'price'=>'0.01','cityCode'=>'FORGED'],'qty'=>1,'scene'=>'buy'];
-    putenv('IPIPD_FULFILLMENT_ENABLED=1'); putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
+    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
     $original=\think\facade\Db::name('product')->where('id',5)->find();
     \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
     try {
@@ -46,7 +46,6 @@ $test('F23: native cart quote trusts database prices, exact days and single quan
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>1]); eqP($module->cartCalculatePrice($params)['status'],400);
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'qty'=>0]); eqP($module->cartCalculatePrice($params)['status'],400);
         \think\facade\Db::name('product')->where('id',5)->update(['qty'=>10]);
-        putenv('IPIPD_CREDENTIAL_KEY'); eqP($module->cartCalculatePrice($params)['status'],400);
     } finally {
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>$original['hidden'],'stock_control'=>$original['stock_control'],'qty'=>$original['qty']]);
         putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');

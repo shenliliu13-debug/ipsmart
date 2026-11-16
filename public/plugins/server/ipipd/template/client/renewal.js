@@ -16,7 +16,7 @@
       const li=document.createElement('li');li.textContent='续费 #'+r.id+' / '+r.days+' 天 / '+r.price+' '+r.currency+' / '+(labels[r.state]||r.state)+(r.last_code?' / '+r.last_code:'')+' ';
       const link=document.createElement('a');link.href='/orderDetail.htm?id='+Number(r.order_id);link.textContent='查看账单 #'+r.order_id;li.appendChild(link);el('history').appendChild(li);
     }
-    if(!enabled)message('手动续费尚未开放，不会生成账单或扣款。');else if(!canBill)message('目前可查看报价与记录，暂不开放收款。');
+    if(!enabled||!canBill)message('');
     controls();
   }
   async function run(fn){if(busy)return;busy=true;controls();try{await fn();}catch(e){message(e&&e.data&&e.data.msg||e.message||'结果待核实，请刷新记录');}finally{busy=false;controls();}}
@@ -24,13 +24,13 @@
   el('quote').addEventListener('click',()=>run(async()=>{
     invalidate();const days=Number(el('days').value);const q=unwrap(await window.Axios.post('/ipipd/host/'+host+'/renewals/quote',{days}));
     if(q.host_id!==host||q.days!==days||!/^\d+\.\d{2}$/.test(q.price))throw new Error('报价无效');
-    quote=q;key=window.crypto.randomUUID();el('price').textContent=q.price+' '+q.currency+' / '+days+' 天；预计到期：'+new Date(q.expected_expiry*1000).toLocaleString();message(canBill?'价格已读取。生成账单前还会校验产品状态。':'价格已读取；收款仍未开放，不会生成账单或扣款。');
+    quote=q;key=window.crypto.randomUUID();el('price').textContent=q.price+' '+q.currency+' / '+days+' 天；预计到期：'+new Date(q.expected_expiry*1000).toLocaleString();message('');
   }));
   el('create').addEventListener('click',()=>run(async()=>{
     if(!quote||!canBill)return;
     const q=quote,intentKey=key;quote=null; // Uncertain response requires explicit refresh/requote; never auto-submit twice.
     const r=unwrap(await window.Axios.post('/ipipd/host/'+host+'/renewals',{days:q.days,request_key:intentKey,expected_price:q.price}));
-    message('续费账单 #'+r.order_id+' 已生成或已存在，请从下方账单链接使用原生支付。到期时间尚未延长。');await refresh();
+    message('续费账单 #'+r.order_id+' 已生成，请完成支付。');await refresh();
   }));
   el('refresh').addEventListener('click',()=>run(refresh));run(refresh);
 }());

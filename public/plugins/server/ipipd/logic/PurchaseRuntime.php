@@ -87,7 +87,7 @@ class PurchaseRuntime
         // Use core tables first so a disabled/uninitialized module does not affect unrelated orders.
         $owns=(bool)Db::name('host')->alias('h')->join('server s','s.id=h.server_id')->where('h.order_id',$orderId)->where('s.module','ipipd')->find();
         if (!$owns && (!self::enabled() || !Db::name('module_ipipd_snapshot')->where('order_id',$orderId)->find())) { return; }
-        if (!CartQuote::enabled() || getenv('IPIPD_PURCHASE_WRITES_ENABLED')!=='1') {
+        if (getenv('IPIPD_PURCHASE_WRITES_ENABLED')!=='1') {
             return ['status'=>400,'msg'=>'IPIPD 履约或采购写入尚未启用，暂不能支付'];
         }
         try { self::service()->beforePayment($orderId); }

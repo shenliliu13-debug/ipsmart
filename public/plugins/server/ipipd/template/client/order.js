@@ -4,7 +4,6 @@
   if (!root || root.dataset.initialized) return;
   root.dataset.initialized = '1';
   var id = root.dataset.productId, sequence = 0, accepted = false, adding = false;
-  var status = document.getElementById('ipipd-order-price');
   var optionsStatus = document.getElementById('ipipd-order-options-status');
   var region = document.getElementById('ipipd-order-region');
   var isp = document.getElementById('ipipd-order-isp');
@@ -84,7 +83,7 @@
     line._value = defaultTag || '';
     setDisabled(line, !options.length); refreshChoiceStyles(line);
     populateCidrs();
-    optionsStatus.textContent = options.length ? '已读取 ' + options.length + ' 条线路；网段库存会随时变化。' : '当前商品没有可用线路。';
+    optionsStatus.textContent = options.length ? '' : '当前商品暂无可用配置。';
   }
   async function loadOptions() {
     try {
@@ -95,14 +94,12 @@
       populateLines(response.data.data);
       quote();
     } catch (_) {
-      optionsStatus.textContent = '线路暂时无法读取，请刷新页面重试。';
+      optionsStatus.textContent = '配置暂时无法读取，请稍后刷新重试。';
       setDisabled(line, true); setDisabled(cidr, true); add.disabled = true;
-      status.textContent = '当前线路不可用，暂不能购买。';
     }
   }
   async function quote() {
     var current = ++sequence; accepted = false; add.disabled = true;
-    status.textContent = '正在查询报价…';
     try {
       var response = await window.Axios.post('/product/' + id + '/config_option', config());
       if (current !== sequence) return;
@@ -110,12 +107,10 @@
       var data = response.data.data;
       var price = Number(data.price), total = data.price_total === undefined ? price : Number(data.price_total);
       if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(total) || total !== price) throw new Error('Unsupported price');
-      status.textContent = '当前报价：' + price.toFixed(2) + '（网站结算币种） / ' + (data.billing_cycle || '原生周期');
       accepted = true; add.disabled = adding;
-    } catch (error) {
+    } catch (_) {
       if (current === sequence) {
-        var message = error && error.data && typeof error.data.msg === 'string' ? error.data.msg : '';
-        status.textContent = message || '该线路或周期暂不可购买，请联系管理员';
+        optionsStatus.textContent = '当前配置暂不可购买，请选择其他配置。';
       }
     }
   }
@@ -128,11 +123,11 @@
     try {
       var response = await window.Axios.post('/cart', config());
       if (!response || !response.data || response.data.status !== 200) throw new Error('Unavailable');
-      accepted = false; status.textContent = '已加入购物车，请前往购物车核对并结算';
+      accepted = false; optionsStatus.textContent = '已加入购物车，请前往购物车核对并结算';
     } catch (error) {
-      accepted = false; status.textContent = '未能确认加入结果，请先到购物车查看，勿重复提交';
+      accepted = false; optionsStatus.textContent = '未能确认加入结果，请先到购物车查看，勿重复提交';
     } finally { adding = false; }
   });
-  if (!/^[1-9][0-9]{0,9}$/.test(id) || !window.Axios) { status.textContent = '页面环境未就绪，请重新登录后刷新'; return; }
+  if (!/^[1-9][0-9]{0,9}$/.test(id) || !window.Axios) { optionsStatus.textContent = '页面环境未就绪，请重新登录后刷新'; return; }
   add.disabled = true; loadOptions();
 }());

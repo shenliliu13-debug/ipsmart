@@ -1,24 +1,17 @@
 <?php
 namespace server\ipipd\logic;
 use think\facade\Db;
-use server\ipipd\lib\CredentialVault;
 use server\ipipd\lib\ApiClient;
 use server\ipipd\lib\LineOptions;
 
 /** Native cart contract. New purchases and renewals use the native product price. */
 class CartQuote
 {
-    public static function enabled()
-    {
-        // Imported products follow the native IDCsmart sale state. There is no
-        // separate IPIPD sales switch; fulfillment remains independently gated.
-        return PurchaseRuntime::enabled();
-    }
     public function calculate(array $params)
     {
-        if (!self::enabled()) { throw new \DomainException('购买尚未开放'); }
-        // Refuse accepting payment when the deployment cannot encrypt subsequent delivery.
-        new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY'));
+        // Native product visibility, price and stock are the sales controls.
+        // Fulfillment and credential-encryption gates apply only later, before
+        // payment/procurement, so they must never block adding to the cart.
         $id=$params['product']['id'] ?? null;
         $qty=$params['qty'] ?? null;
         $days=$params['custom']['days'] ?? null;

@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.3']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.4']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -125,7 +125,6 @@ class Ipipd
     public function renew($params) { return $this->blocked(); }
     public function afterSettle($params)
     {
-        if (!\server\ipipd\logic\CartQuote::enabled()) { return $this->blocked(); }
         \server\ipipd\logic\PurchaseRuntime::created((int)($params['host_id'] ?? 0),(array)($params['custom'] ?? []));
         return ['status'=>200,'msg'=>'已保存付款前快照'];
     }

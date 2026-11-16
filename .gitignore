@@ -47,6 +47,7 @@ node_modules/
 *-run.log
 server-*-out.log
 server-*-error.log
+tools/ipipd-validation/*.png
 
 # IDE and operating system files
 .idea/
