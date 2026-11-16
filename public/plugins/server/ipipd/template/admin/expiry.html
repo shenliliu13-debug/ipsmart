@@ -1,16 +1,30 @@
-<section id="ipipd-expiry" data-admin-base="/{$template_catalog}" style="margin:24px 0;padding:24px;background:#fff;border:1px solid #dcdfe6;border-radius:6px">
-  <h2 style="margin-top:0">上下游到期时间异常检测</h2>
-  <p>核对使用中／已暂停的 IPIPD 产品：绑定实例、IP、到期时间，以及已付款但尚未完成的续费。正常产品不列出。</p>
-  <p>仅查询，不扣款、不退款、不修改到期时间。每台逐一查询；上游查询结果缓存 60 秒，时间差不超过 60 秒视为一致。以下时间统一显示为北京时间。</p>
-  <button type="button" id="ipipd-expiry-start">开始检测</button>
-  <button type="button" id="ipipd-expiry-stop" disabled>停止检测</button>
-  <p>检测结果会读取上游最新国家-城市名称（例如“美国-纽约”）用于显示，但不会覆盖你在 IDCsmart 中自定义的本地商品名。导入新商品时名称默认取上游名称，导入前可以自行修改。</p>
-  <p id="ipipd-expiry-message" role="status">尚未检测。点击开始后查询上游；不会在打开页面时自动扫描。</p>
-  <div style="overflow-x:auto">
-    <table style="width:100%;border-collapse:collapse;min-width:760px" aria-label="IPIPD 到期时间异常" hidden id="ipipd-expiry-table">
+<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/expiry.css?v=20261116-ui-refresh" />
+<section id="ipipd-expiry" class="ipipd-card ipipd-module-card" data-admin-base="/{$template_catalog}">
+  <div class="ipipd-section-heading">
+    <div>
+      <span class="ipipd-section-kicker">运维检查</span>
+      <h2>上下游到期时间异常检测</h2>
+      <p>核对使用中或已暂停产品的实例、IP、到期时间和待完成续费。</p>
+    </div>
+    <span class="ipipd-section-chip">只读检测</span>
+  </div>
+  <div class="ipipd-expiry-intro">
+    <p>只查询，不扣款、不退款、不修改到期时间。每台逐一查询，时间差不超过 60 秒视为一致。</p>
+    <div class="ipipd-expiry-actions">
+      <button type="button" id="ipipd-expiry-start" class="ipipd-button ipipd-button-primary">开始检测</button>
+      <button type="button" id="ipipd-expiry-stop" class="ipipd-button" disabled>停止检测</button>
+    </div>
+  </div>
+  <p id="ipipd-expiry-message" class="ipipd-expiry-status" role="status">尚未检测。点击开始后查询上游；不会在打开页面时自动扫描。</p>
+  <div class="ipipd-expiry-table-wrap">
+    <table class="ipipd-expiry-table" aria-label="IPIPD 到期时间异常" hidden id="ipipd-expiry-table">
       <thead><tr><th>客户 / 产品</th><th>IP（本地 / 上游）</th><th>本地到期时间</th><th>上游到期时间</th><th>异常原因 / 原生账单</th><th>查询时间</th></tr></thead>
       <tbody id="ipipd-expiry-rows"></tbody>
     </table>
   </div>
+  <details class="ipipd-expiry-help">
+    <summary>检测说明</summary>
+    <p>结果会显示上游最新国家-城市名称，但不会覆盖 IDCsmart 中的本地商品名。已付款但尚未完成的续费也会列入核对范围，所有时间统一显示为北京时间。</p>
+  </details>
 </section>
 <script src="/plugins/server/ipipd/template/admin/expiry.js?v=20260923-names-readonly"></script>

@@ -1,21 +1,38 @@
-<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css" />
+<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261116-ui-refresh" />
 <div id="content">
   <div id="ipipd-manager">
     <header class="ipipd-manager-header">
-      <h1>IPIPD 上游管理 <span id="ipipd-module-version" class="ipipd-version-badge" title="当前已安装模块版本">版本读取中…</span></h1>
-      <p>配置上游接口 → 查询目录 → 选择商品分组与客户栏目 → 导入隐藏商品</p>
+      <div class="ipipd-hero-main">
+        <div class="ipipd-hero-copy">
+          <span class="ipipd-eyebrow">IPIPD 资源控制台</span>
+          <h1>IPIPD 上游管理 <span id="ipipd-module-version" class="ipipd-version-badge" title="当前已安装模块版本">版本读取中…</span></h1>
+          <p class="ipipd-hero-description">统一配置上游接口、同步有库存地区、导入商品并维护已售资源。</p>
+        </div>
+        <div class="ipipd-hero-state" aria-label="模块状态">
+          <span class="ipipd-state-dot" aria-hidden="true"></span>
+          <span>IDCsmart 原生集成</span>
+        </div>
+      </div>
       <nav aria-label="IPIPD 管理快捷入口">
-        <a href="/{$template_catalog}/server.htm">新增 / 编辑接口（原生）</a>
-        <a href="/{$template_catalog}/product.htm">查看商品与分组（原生）</a>
-        <a href="index.htm">刷新接口与分组列表</a>
+        <a href="/{$template_catalog}/server.htm"><span>接口配置</span><small>新增或编辑上游接口</small></a>
+        <a href="/{$template_catalog}/product.htm"><span>商品与分组</span><small>查看原生商品及价格</small></a>
+        <a href="index.htm"><span>刷新数据</span><small>重新读取接口和分组</small></a>
       </nav>
-      <p>接口配置沿用 IDCsmart：模块选择 IPIPD，用户名填 AppId、密码填 AppSecret。完成配置后点击左侧“IPIPD 上游管理”返回这里。无需先创建一个商品才能导入。</p>
-      <section id="ipipd-updater" style="margin-top:16px;padding:16px;border:1px solid #d9e2f0;border-radius:6px;background:#f8fbff">
-        <strong>IPIPD 模块升级</strong>
-        <p id="ipipd-update-status">点击检查 GitHub 私有仓库是否有新版本。</p>
+    </header>
+
+    <div class="ipipd-top-grid">
+      <section id="ipipd-updater" class="ipipd-card ipipd-update-card">
+        <div class="ipipd-card-heading">
+          <div>
+            <span class="ipipd-card-kicker">系统维护</span>
+            <h2>模块升级</h2>
+          </div>
+          <span class="ipipd-card-tag">安全更新</span>
+        </div>
+        <p id="ipipd-update-status" class="ipipd-card-lead">点击检查 GitHub 私有仓库是否有新版本。</p>
         <div class="ipipd-token-summary">
           <span id="ipipd-token-status">正在读取 GitHub 配置…</span>
-          <button id="ipipd-token-toggle" type="button">配置key</button>
+          <button id="ipipd-token-toggle" class="ipipd-button ipipd-button-text" type="button">配置key</button>
         </div>
         <div id="ipipd-token-editor" class="ipipd-token-editor" hidden>
           <label for="ipipd-github-token">GitHub 私有仓库只读 Token</label>
@@ -27,11 +44,33 @@
             <button id="ipipd-token-clear" type="button" hidden>清除已保存 Token</button>
           </div>
         </div>
-        <button id="ipipd-update-check" type="button">检查更新</button>
-        <button id="ipipd-update-apply" type="button" disabled>升级模块</button>
+        <div class="ipipd-button-row">
+          <button id="ipipd-update-check" class="ipipd-button ipipd-button-primary" type="button">检查更新</button>
+          <button id="ipipd-update-apply" class="ipipd-button" type="button" disabled>升级模块</button>
+        </div>
       </section>
-    </header>
-    <p>开通结果同步：请在客户的产品详情 → 产品操作 → 点击“拉取”。仅查询已有上游订单，不会重新采购。已交付产品的时间差异请在下方检测，不会直接覆盖。</p>
+
+      <section class="ipipd-card ipipd-guide-card" aria-labelledby="ipipd-guide-title">
+        <div class="ipipd-card-heading">
+          <div>
+            <span class="ipipd-card-kicker">快速开始</span>
+            <h2 id="ipipd-guide-title">四步完成资源上架</h2>
+          </div>
+        </div>
+        <ol class="ipipd-steps">
+          <li><span>01</span><div><strong>配置接口</strong><small>模块选择 IPIPD，用户名为 AppId，密码为 AppSecret。</small></div></li>
+          <li><span>02</span><div><strong>选择地区</strong><small>切换接口后自动读取有库存的国家和城市。</small></div></li>
+          <li><span>03</span><div><strong>预览并导入</strong><small>确认线路、库存和上游价格后导入商品。</small></div></li>
+          <li><span>04</span><div><strong>核对售价</strong><small>在 IDCsmart 原生商品设置中调整最终售价。</small></div></li>
+        </ol>
+        <p class="ipipd-guide-note">无需预先创建商品。导入过程不会向上游采购或预留库存。</p>
+      </section>
+    </div>
+
+    <div class="ipipd-sync-note">
+      <span class="ipipd-sync-icon" aria-hidden="true">i</span>
+      <p><strong>开通结果同步</strong>：请前往客户的产品详情 → 产品操作 → 点击“拉取”。该操作只查询已有上游订单，不会重新采购。</p>
+    </div>
     {include file="../public/plugins/server/ipipd/template/admin/expiry.html" /}
     {include file="../public/plugins/server/ipipd/template/admin/catalog.html" /}
   </div>
