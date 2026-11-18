@@ -52,6 +52,60 @@ class LineOptions
         return array_values($result);
     }
 
+    /** Read the exact business/ISP/tag variant stored by a merged city product. */
+    public static function forVariant(ApiClient $client, array $resource)
+    {
+        foreach (['countryCode','cityCode','businessType','ispType','tag'] as $field) {
+            if (!array_key_exists($field, $resource)) throw new \DomainException('IPIPD 商品线路缺少条件');
+        }
+        $tag=CatalogRules::code((string)$resource['tag']);
+        $tags=$client->tags();$label=$tag;
+        foreach($tags as $item) {
+            if(!is_array($item))continue;
+            $code=CatalogRules::code($item['code'] ?? '');
+            if($code===$tag) {
+                $label=self::label($item['name'] ?? ($item['description'] ?? ''),$tag);
+                break;
+            }
+        }
+        $page=$client->lines([
+            'countryCode'=>$resource['countryCode'],
+            'cityCode'=>$resource['cityCode'],
+            'businessType'=>$resource['businessType'],
+            'ispType'=>(int)$resource['ispType'],
+            'tag'=>$tag,
+            'current'=>0,
+            'size'=>100,
+        ]);
+        if(!is_array($page['records'] ?? null))throw new \DomainException('IPIPD 线路记录格式异常');
+        $result=[];
+        foreach($page['records'] as $line) {
+            if(!is_array($line))throw new \DomainException('IPIPD 线路记录格式异常');
+            $lineBusiness=array_key_exists('businessTypeCode',$line)?$line['businessTypeCode']:($line['businessType'] ?? $resource['businessType']);
+            if(($line['countryCode'] ?? null)!==$resource['countryCode'] ||
+                ($line['cityCode'] ?? null)!==$resource['cityCode'] ||
+                $lineBusiness!==$resource['businessType'] ||
+                (int)($line['ispType'] ?? 0)!==(int)$resource['ispType'] ||
+                (($line['tag'] ?? $tag)!==$tag))continue;
+            $active=$line['active'] ?? true;$quantity=$line['quantity'] ?? null;
+            if(!is_bool($active)||!is_int($quantity)||$quantity<0||$quantity>2147483647) {
+                throw new \DomainException('IPIPD 线路库存格式异常');
+            }
+            if(!$active||$quantity===0)continue;
+            $key=$tag.'|'.self::identifier($line['id'] ?? '');
+            if(isset($result[$key]))throw new \DomainException('IPIPD 返回重复线路');
+            $result[$key]=[
+                'tag'=>$tag,
+                'tag_name'=>$label,
+                'line_id'=>self::identifier($line['id'] ?? ''),
+                'line_name'=>self::label($line['name'] ?? ($line['lineName'] ?? ''),$label),
+                'available_count'=>$quantity,
+                'cidrs'=>self::cidrs($line['cidrs'] ?? []),
+            ];
+        }
+        return array_values($result);
+    }
+
     public static function selected(ApiClient $client, array $resource, $tag, $cidr='')
     {
         if (self::$testResolver !== null) {

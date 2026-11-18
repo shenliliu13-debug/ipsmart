@@ -1,11 +1,11 @@
 <?php
-// Opt-in REAL sandbox GET via the installed local site. Local hidden-product import only.
+// Opt-in REAL sandbox GET via the installed local site. Local published-product import only.
 // Never include this CLI script in public/ or put credentials into the source.
 if (PHP_SAPI!=='cli' || getenv('IPIPD_TEST_WEB_SANDBOX')!=='1') { exit(2); }
 ini_set('display_errors','0');
 $appId=getenv('IPIPD_SANDBOX_APP_ID'); $secret=getenv('IPIPD_SANDBOX_APP_SECRET');
 putenv('IPIPD_SANDBOX_APP_ID'); putenv('IPIPD_SANDBOX_APP_SECRET');
-$report=['scope'=>'real sandbox GET through local HTTP; hidden import only; no procurement/payment','checks'=>[]];
+$report=['scope'=>'real sandbox GET through local HTTP; published import only; no procurement/payment','checks'=>[]];
 $stage='local preflight';
 function sandboxCheck($label,$condition) {
     global $report,$stage; $stage=$label;
@@ -93,9 +93,9 @@ try {
     foreach ($import['items'] as $item) {
         $id=(int)$item['product_id'];
         $product=$pdo->query('SELECT id,name,hidden,stock_control,qty,auto_setup,rel_id,price,cycle FROM idcsmart_product WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
-        sandboxCheck('S10 imported product '.$id.' remains hidden, upstream-stocked, priced and nonautomatic',$product && (int)$product['hidden']===1 && (int)$product['qty']>0 && (int)$product['stock_control']===1 && (int)$product['auto_setup']===0 && (int)$product['rel_id']===$serverId && (float)$product['price']>0 && $product['cycle']==='30 天');
+        sandboxCheck('S10 imported product '.$id.' is published, upstream-stocked, priced and nonautomatic',$product && (int)$product['hidden']===0 && (int)$product['qty']>0 && (int)$product['stock_control']===1 && (int)$product['auto_setup']===0 && (int)$product['rel_id']===$serverId && (float)$product['price']>0 && $product['cycle']==='30 天');
         $mapping=$pdo->query('SELECT resource,prices,available_count FROM idcsmart_module_ipipd_product WHERE product_id='.$id)->fetch(PDO::FETCH_ASSOC);
-        $report['products'][]=['id'=>$id,'name'=>$product['name'],'action'=>$item['action'],'price'=>$product['price'],'cycle'=>$product['cycle'],'resource'=>json_decode($mapping['resource'],true),'upstream_inventory_snapshot'=>(int)$mapping['available_count'],'hidden'=>true];
+        $report['products'][]=['id'=>$id,'name'=>$product['name'],'action'=>$item['action'],'price'=>$product['price'],'cycle'=>$product['cycle'],'resource'=>json_decode($mapping['resource'],true),'upstream_inventory_snapshot'=>(int)$mapping['available_count'],'hidden'=>false];
     }
     $again=sandboxLocalHttp('POST','/gkctlrjs/v1/ipipd/server/'.$serverId.'/import',$input,$jwt);
     sandboxCheck('S11 exact repeated import returns same products',$again===$import);

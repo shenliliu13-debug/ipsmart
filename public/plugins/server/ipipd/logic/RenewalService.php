@@ -50,12 +50,14 @@ class RenewalService
         $mapping=Db::name('module_ipipd_product')->where('product_id',$s['product_id'])->where('server_id',$s['server_id'])->find();
         if (!$mapping) throw new \DomainException('缺少商品资源映射');
         $pricing=ProductPricing::quoteMapped($product,$mapping,$days);
+        $cost=PurchasePricePolicy::costForOrder($mapping,$days,$pricing['price']);
         $expected=(int)$d['expires_at']+$days*86400;
         if ($expected>2147483647) throw new \DomainException('到期时间超出系统支持范围');
         return ['host_id'=>$hostId,'client_id'=>$clientId,'product_id'=>(int)$s['product_id'],'server_id'=>(int)$s['server_id'],
             'fingerprint'=>$s['fingerprint'],'proxy_id'=>$d['proxy_id'],'resource'=>$original['resource'],'currency'=>$original['currency'],
             'days'=>$days,'price'=>$pricing['price'],'before_expiry'=>(int)$d['expires_at'],'expected_expiry'=>$expected,'ip'=>$d['ip'],'port'=>(int)$d['port'],
-            'field_policy'=>RenewalRules::FIELD_POLICY];
+            'upstream_cost'=>$cost,'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
+            'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>RenewalRules::FIELD_POLICY];
     }
     private function gateway(array $s)
     {
@@ -128,12 +130,37 @@ class RenewalService
         $s=json_decode($r['payload'],true);
         $o=Db::name('order')->where('id',$r['order_id'])->lock(true)->find();
         if (!is_array($s) || !$o || $o['status']!==($paid?'Paid':'Unpaid') || (int)$o['client_id']!==$s['client_id'] ||
-            $o['amount']!==$s['price'] || $o['refund_amount']!=='0.00' || (int)$o['is_refund']!==0 || (int)$o['is_recycle']!==0 ||
-            ($paid && $o['amount_unpaid']!=='0.00') || (!$paid && bcadd($o['credit'],$o['amount_unpaid'],2)!==$s['price'])) throw new \DomainException('续费账单付款、金额或退款状态不匹配');
+            bccomp($o['amount'],'0.00',2)<=0 || $o['refund_amount']!=='0.00' || (int)$o['is_refund']!==0 || (int)$o['is_recycle']!==0 ||
+            ($paid && $o['amount_unpaid']!=='0.00') || (!$paid && bcadd($o['credit'],$o['amount_unpaid'],2)!==$o['amount'])) throw new \DomainException('续费账单付款、金额或退款状态不匹配');
+        $mapping=Db::name('module_ipipd_product')->where('product_id',$s['product_id'])->where('server_id',$s['server_id'])->find();
+        if (!$mapping) throw new \DomainException('缺少商品资源映射');
+        $minimum=PurchasePricePolicy::minimumForSnapshot($s,$mapping,(int)$s['days'],$s['price']);
         $items=Db::name('order_item')->where('order_id',$r['order_id'])->lock(true)->select()->toArray();
-        if (count($items)!==1 || (int)$items[0]['id']!==(int)$r['item_id'] || $items[0]['type']!=='ipipd_renew' ||
-            (int)$items[0]['rel_id']!==(int)$r['id'] || (int)$items[0]['host_id']!==$s['host_id'] ||
-            (int)$items[0]['client_id']!==$s['client_id'] || (int)$items[0]['product_id']!==$s['product_id'] || $items[0]['amount']!==$s['price']) throw new \DomainException('续费子项不匹配，禁止优惠、合并或改价');
+        $total='0.00'; $base=[]; $adjustments='0.00';
+        foreach($items as $item){
+            $amount=PurchasePricePolicy::amount($item['amount'] ?? null);
+            $total=bcadd($total,$amount,2);
+            $sameHost=(int)$item['host_id']===(int)$s['host_id'];
+            if($sameHost && $item['type']==='ipipd_renew'){
+                $base[]=$item;
+            }elseif($sameHost && PurchasePricePolicy::isAdjustmentType($item['type'])){
+                if((int)$item['client_id']!==(int)$s['client_id'] ||
+                    ((int)$item['product_id']!==0 && (int)$item['product_id']!==(int)$s['product_id'])){
+                    throw new \DomainException('续费优惠子项归属异常');
+                }
+                $adjustments=bcadd($adjustments,$amount,2);
+            }elseif($sameHost && bccomp($amount,'0.00',2)<0){
+                throw new \DomainException('续费账单包含无法核验的负数子项');
+            }elseif((int)$item['host_id']===0 && bccomp($amount,'0.00',2)<0){
+                throw new \DomainException('续费账单包含未关联产品的优惠子项');
+            }
+        }
+        if(bccomp($total,$o['amount'],2)!==0 || count($base)!==1 ||
+            (int)$base[0]['id']!==(int)$r['item_id'] || (int)$base[0]['rel_id']!==(int)$r['id'] ||
+            (int)$base[0]['client_id']!==$s['client_id'] || (int)$base[0]['product_id']!==$s['product_id'] ||
+            $base[0]['amount']!==$s['price']) throw new \DomainException('续费子项不匹配');
+        $net=bcadd($base[0]['amount'],$adjustments,2);
+        if(bccomp($net,$minimum,2)<0) throw new \DomainException('续费优惠后实付金额低于采购成本及最低利润，禁止自动续费');
         list($h,$original,$d)=$this->context($s['host_id'],$s['client_id'],true);
         if ($original['fingerprint']!==$s['fingerprint'] || $d['proxy_id']!==$s['proxy_id'] || (int)$d['expires_at']!==($r['state']==='delivered'?$s['expected_expiry']:$s['before_expiry'])) throw new \DomainException('续费实例或有效期已变化');
         return $s;

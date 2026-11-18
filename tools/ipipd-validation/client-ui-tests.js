@@ -8,7 +8,7 @@ const base = path.resolve(__dirname, '../../public/plugins/server/ipipd/template
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; }
 function page(type, api) {
   const nodes = {}, events = {}, timers = new Map(); let nextTimer = 0;
-  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','expiry','user','password','secret','hide','reveal','refresh','reset','reset-confirm','reset-confirm-submit','reset-cancel','reset-info'] : ['','options','options-status','region','isp','isp-type','line','cidr','add'];
+  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','expiry','user','password','secret','hide','reveal','refresh','reset','reset-confirm','reset-confirm-submit','reset-cancel','reset-info'] : ['','options','options-status','region','isp-type','line','cidr','price','add'];
   for (const suffix of ids) {
     const id = 'ipipd-' + type + (suffix ? '-' + suffix : '');
     nodes[id] = {dataset:{hostId:'9',productId:'5'}, value:suffix === 'days' ? '30' : '', textContent:'', hidden:['secret','reset-confirm','reset-info'].includes(suffix), disabled:['reveal','hide','add','reset'].includes(suffix), listeners:{},
@@ -66,14 +66,17 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
   await test('U05: native pricing owns the display; add-cart payload contains no browser cycle, price or upstream identity',async () => {
     const html=fs.readFileSync(path.join(base,'order.html'),'utf8');
     assert.doesNotMatch(html,/不会预留库存|售价采用|未配置价格的周期不可购买|加入购物车不会扣费/);
+    assert.doesNotMatch(html,/购买代理实例|加入 IDCsmart 购物车|id="ipipd-order-isp"/);
+    assert.match(html,/>加入购物车</);
     const old=deferred(),calls=[];
-    const lines=reply({country_name:'美国',city_name:'洛杉矶',isp_name:'原生 IP',region:{country_name:'美国',city_name:'洛杉矶'},options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});
+    const variantKey='a'.repeat(64);
+    const lines=reply({country_name:'美国',city_name:'洛杉矶',currency_code:'CNY',isp_name:'原生 IP',region:{country_name:'美国',city_name:'洛杉矶'},options:[{variant_key:variantKey,business_type:'line',isp_type:2,tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE',default_variant_key:variantKey});
     const p=page('order',{get:async()=>lines,post:(url,body) => { calls.push({url,body}); if(calls.length===1) return old.promise; return Promise.resolve(reply({price:'38.00',price_total:'38.00'})); }});
     assert.equal(p.get('add').disabled,true); old.resolve(reply({price:'38.00',price_total:'38.00',billing_cycle:'60 天'})); await flush();
-    assert.equal(p.get('price'),undefined); assert.equal(p.get('options-status').textContent,''); await p.get('add').listeners.click();
-    const call=calls.at(-1); assert.equal(call.url,'/cart'); assert.equal(JSON.stringify(call.body),JSON.stringify({product_id:5,qty:1,config_options:{ipipd_isp_type:'2',ipipd_line_tag:'NONE',ipipd_cidr:''}}));
+    assert.equal(p.get('price').textContent,'¥38.00 / 60 天'); assert.equal(p.get('options-status').textContent,''); await p.get('add').listeners.click();
+    const call=calls.at(-1); assert.equal(call.url,'/cart'); assert.equal(JSON.stringify(call.body),JSON.stringify({product_id:5,qty:1,config_options:{ipipd_variant_key:variantKey,ipipd_isp_type:2,ipipd_line_tag:'NONE',ipipd_cidr:''}}));
     assert.equal(p.get('add').disabled,true);
-    assert.equal(p.get('region').textContent,'美国 - 洛杉矶'); assert.equal(p.get('isp').textContent,'原生 IP');
+    assert.equal(p.get('region').textContent,'美国 - 洛杉矶');
   });
   await test('U05A: all upstream line and CIDR choices are rendered as visible cards',async () => {
     const lines=reply({isp_types:[{isp_type:2,isp_name:'原生 IP',options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[{cidr:'203.0.113.0/24',available_count:12},{cidr:'198.51.100.0/24',available_count:8}]},{tag:'RECOMMENDED',tag_name:'推荐',line_name:'推荐',available_count:500,cidrs:[{cidr:'192.0.2.0/24',available_count:4}]}]},{isp_type:1,isp_name:'广播 IP',options:[{tag:'NONE',tag_name:'普通',available_count:300,cidrs:[{cidr:'198.18.0.0/24',available_count:3}]}]}],default_isp_type:2,default_tag:'NONE'});
@@ -91,10 +94,11 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
   await test('U08: anonymous visitors use the public read-only route and keep the native guest-cart flow',async () => {
     const calls=[];
     const lines=reply({options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});
-    const p=page('order',{get:async url => { calls.push(['GET',url]); return lines; },post:async url => { calls.push(['POST',url]); return reply({price:'20.00',price_total:'20.00'}); }});
+    const p=page('order',{get:async url => { calls.push(['GET',url]); return lines; },post:async url => { calls.push(['POST',url]); return reply({price:'20.00',price_total:'20.00',duration:2592000}); }});
     await flush();
     assert.equal(calls[0][1],'/ipipd/public/product/5/options');
     assert.equal(p.get('line').disabled,false); assert.equal(p.get('add').disabled,false);
+    assert.equal(p.get('price').textContent,'20.00 / 30 天');
     await p.get('add').listeners.click();
     assert.equal(calls.at(-1)[1],'/cart');
   });

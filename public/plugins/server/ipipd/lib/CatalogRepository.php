@@ -10,6 +10,7 @@ interface CatalogRepository
     public function findMapping($key);
     public function createProduct(array $item);
     public function saveMapping(array $mapping);
+    public function migrateMapping($sourceKey, array $mapping);
     public function completePreview($hash, array $result);
     public function attachClientMenu($serverId, array $productIds, $menuId);
 }

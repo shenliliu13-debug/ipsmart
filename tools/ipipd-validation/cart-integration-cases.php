@@ -184,6 +184,98 @@ $test('G13: native payment entry rejects bad total BEFORE credit mutation, not o
         eqP(\think\facade\Db::name('client')->where('id',7)->value('credit'),$credit); eqP(countsCartP(),$before);
     } finally { putenv('IPIPD_PURCHASE_WRITES_ENABLED'); cartCleanupP(); }
 });
+$test('G14A: product-level promotion is accepted when net payment covers upstream cost and minimum profit',function () use ($service) {
+    $cart=cartFixtureP();
+    $old=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->value('prices');
+    $product=\think\facade\Db::name('product')->where('id',5)->find();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>'20.00','cycle'=>'30 天']);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)
+            ->update(['prices'=>json_encode([30=>'10.00',60=>'20.00',90=>'30.00'])]);
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$params) {
+            if ($name!=='after_order_create') return;
+            $order=\think\facade\Db::name('order')->where('id',$params['id'])->find();
+            $base=\think\facade\Db::name('order_item')->where('order_id',$order['id'])->where('type','host')->find();
+            \think\facade\Db::name('order_item')->insert([
+                'order_id'=>$order['id'],'client_id'=>$order['client_id'],'host_id'=>$base['host_id'],
+                'product_id'=>$base['product_id'],'type'=>'addon_promo_code','rel_id'=>1,'amount'=>'-5.00',
+                'description'=>'fixture promotion','create_time'=>time(),
+            ]);
+            \think\facade\Db::name('order')->where('id',$order['id'])->update(['amount'=>'15.00','amount_unpaid'=>'15.00']);
+        };
+        eqP($cart->createCart(cartInputP())['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200); eqP($r['data']['amount'],'15.00');
+        $o=$r['data']['order_id']; $h=$r['data']['host_ids'][0];
+        $snapshot=json_decode(\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
+        eqP($snapshot['upstream_cost'],'10.00'); eqP($snapshot['minimum_net'],'10.00');
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        $service->paid($o); eqP(stateP($h),'ready');
+    } finally {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['prices'=>$old]);
+        cartCleanupP();
+    }
+});
+$test('G15: discount below upstream cost is rejected before automatic procurement',function () use ($service) {
+    $cart=cartFixtureP();
+    $old=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->value('prices');
+    $product=\think\facade\Db::name('product')->where('id',5)->find();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>'20.00','cycle'=>'30 天']);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)
+            ->update(['prices'=>json_encode([30=>'10.00',60=>'20.00',90=>'30.00'])]);
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$params) {
+            if ($name!=='after_order_create') return;
+            $order=\think\facade\Db::name('order')->where('id',$params['id'])->find();
+            $base=\think\facade\Db::name('order_item')->where('order_id',$order['id'])->where('type','host')->find();
+            \think\facade\Db::name('order_item')->insert([
+                'order_id'=>$order['id'],'client_id'=>$order['client_id'],'host_id'=>$base['host_id'],
+                'product_id'=>$base['product_id'],'type'=>'manual','rel_id'=>0,'amount'=>'-10.01',
+                'description'=>'fixture excessive discount','create_time'=>time(),
+            ]);
+            \think\facade\Db::name('order')->where('id',$order['id'])->update(['amount'=>'9.99','amount_unpaid'=>'9.99']);
+        };
+        eqP($cart->createCart(cartInputP())['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200); eqP($r['data']['amount'],'9.99');
+        $o=$r['data']['order_id']; $h=$r['data']['host_ids'][0];
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        rejectP(function () use ($service,$o) { $service->paid($o); }); eqP(stateP($h),null);
+    } finally {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['prices'=>$old]);
+        cartCleanupP();
+    }
+});
+$test('G16: unknown negative product adjustment is rejected even above the cost floor',function () use ($service) {
+    $cart=cartFixtureP();
+    $old=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->value('prices');
+    $product=\think\facade\Db::name('product')->where('id',5)->find();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>'20.00','cycle'=>'30 天']);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)
+            ->update(['prices'=>json_encode([30=>'10.00',60=>'20.00',90=>'30.00'])]);
+        $GLOBALS['ipipd_cart_after_hook']=function ($name,$params) {
+            if ($name!=='after_order_create') return;
+            $order=\think\facade\Db::name('order')->where('id',$params['id'])->find();
+            $base=\think\facade\Db::name('order_item')->where('order_id',$order['id'])->where('type','host')->find();
+            \think\facade\Db::name('order_item')->insert([
+                'order_id'=>$order['id'],'client_id'=>$order['client_id'],'host_id'=>$base['host_id'],
+                'product_id'=>$base['product_id'],'type'=>'discount','rel_id'=>0,'amount'=>'-1.00',
+                'description'=>'fixture unknown adjustment','create_time'=>time(),
+            ]);
+            \think\facade\Db::name('order')->where('id',$order['id'])->update(['amount'=>'19.00','amount_unpaid'=>'19.00']);
+        };
+        eqP($cart->createCart(cartInputP())['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200);
+        $o=$r['data']['order_id']; $h=$r['data']['host_ids'][0];
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        rejectP(function () use ($service,$o) { $service->paid($o); }); eqP(stateP($h),null);
+    } finally {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['prices'=>$old]);
+        cartCleanupP();
+    }
+});
 $test('G14: pre-payment guard accepts a valid frozen bill and rejects missing snapshot or disabled procurement',function () {
     $cart=cartFixtureP();
     try {

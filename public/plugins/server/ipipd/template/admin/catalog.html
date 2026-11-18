@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261116-ui-refresh" />
+<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261118-city-group-v2" />
 <section id="ipipd-catalog" class="ipipd-card ipipd-module-card" data-server-id="{$ipipd_server_id|default=0}">
   <div class="ipipd-section-heading">
     <div>
@@ -38,19 +38,45 @@
       <div><strong>资源预览</strong><span>库存和价格以本次查询结果为准</span></div>
       <span class="ipipd-result-hint">预览有效期 10 分钟</span>
     </div>
-    <p class="ipipd-inline-note">新商品使用 30 天周期，首次导入时写入上游价格，之后可在商品基本信息中调整售价。每批最多导入 100 项。</p>
+    <p class="ipipd-inline-note">同一城市只生成一个 IDCsmart 商品，组内线路共用一套售价。利润比例和固定价格均按组内最高上游成本校验；确认导入后直接上架。每批最多导入 100 个商品组。</p>
+    <div id="ipipd-pricing-panel" class="ipipd-pricing-panel" aria-label="首次导入计价">
+      <div class="ipipd-pricing-intro">
+        <strong>首次导入计价</strong>
+        <span>先勾选城市商品组并设置统一售价；已导入商品始终保留原价格。</span>
+      </div>
+      <div class="ipipd-pricing-controls">
+        <label class="ipipd-pricing-choice">
+          <input id="ipipd-profit-mode" type="radio" name="ipipd-pricing-mode" value="profit" checked />
+          <span>利润比例</span>
+          <span class="ipipd-money-input">
+            <input id="ipipd-profit-percent" type="number" min="0" max="999999" step="0.01" inputmode="decimal" placeholder="例如 20" aria-label="利润比例" />
+            <span>%</span>
+          </span>
+        </label>
+        <label class="ipipd-pricing-choice">
+          <input id="ipipd-fixed-mode" type="radio" name="ipipd-pricing-mode" value="fixed" />
+          <span>固定价格</span>
+          <span class="ipipd-money-input">
+            <input id="ipipd-fixed-price" type="number" min="0.01" max="999999.99" step="0.01" inputmode="decimal" placeholder="填写销售价" aria-label="固定销售价格" />
+            <span id="ipipd-currency-label">CNY</span>
+          </span>
+        </label>
+        <button id="ipipd-apply-pricing" class="ipipd-button" type="button" disabled>应用到已选商品组</button>
+      </div>
+      <p id="ipipd-pricing-summary" class="ipipd-pricing-summary" role="status" aria-live="polite">尚未应用批量计价；新商品组默认按组内最高成本作为起售价。</p>
+    </div>
     <div class="ipipd-table-wrap">
-      <table><thead><tr><th><label class="ipipd-select-all-label"><input id="ipipd-select-all" type="checkbox" aria-label="全选当前结果" disabled /> 全选</label></th><th>本地商品名称</th><th>资源组合</th><th>库存快照</th><th>商品配置</th></tr></thead><tbody id="ipipd-rows"></tbody></table>
+      <table><thead><tr><th><label class="ipipd-select-all-label"><input id="ipipd-select-all" type="checkbox" aria-label="全选当前结果" disabled /> 全选</label></th><th>本地商品名称</th><th>组内线路</th><th>库存快照</th><th>组内最高成本</th><th>整组销售价</th></tr></thead><tbody id="ipipd-rows"></tbody></table>
     </div>
     <p id="ipipd-selection-summary" role="status" aria-live="polite"></p>
     <button id="ipipd-import" class="ipipd-button ipipd-button-primary" type="button" disabled>确认导入并上架商品</button>
     <div id="ipipd-imported-products" aria-live="polite"></div>
-    <p class="ipipd-inline-note">重复导入会保留已有商品名称、价格、分组和显隐状态。价格缺失或币种不一致时不会生成可导入商品。</p>
+    <p class="ipipd-inline-note">重复导入会保留已有商品名称、价格、分组和上下架状态。价格缺失或币种不一致时不会生成可导入商品。</p>
   </fieldset>
   <details class="ipipd-more-settings">
     <summary>已有商品与栏目管理</summary>
     <div>
-      <p>后台商品分组与客户中心栏目分别配置。新导入商品使用 30 天周期和上游价格初始化 IDCsmart 原生起售价；重复导入保留已有名称、价格、分组和显隐状态。</p>
+      <p>后台商品分组与客户中心栏目分别配置。新导入商品使用 30 天周期和预览中的销售价格初始化 IDCsmart 原生起售价，并直接上架；重复导入保留已有名称、价格、分组和上下架状态。</p>
       <label>给已导入商品补充栏目关联（可多选）<select id="ipipd-existing-products" multiple size="4"></select></label>
       <button id="ipipd-assign-menu" class="ipipd-button" type="button">将所选已有商品关联到所选栏目</button>
       <p>补关联不会改价、改商品分组、开售或采购。已属于其他栏目的商品不会被自动移动。</p>
@@ -60,10 +86,10 @@
     <summary>查询与导入规则</summary>
     <div>
       <p>先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。库存不预留，导入不会采购。</p>
-      <p>新商品首次导入时写入上游 30 天价格；导入后可进入“商品管理 → 对应商品 → 基本信息”调整售价，再次查询和导入不会覆盖人工价格。价格缺失或上游币种与站点币种不一致时不会生成可导入商品。</p>
+      <p>每个城市只创建一个 IDCsmart 商品，组内所有线路共用同一售价。利润比例按“组内最高上游成本 ×（1 + 比例）”计算并向上取到分；固定价格不得低于组内最高成本。导入后可在商品基本信息继续改价；重复导入不会覆盖人工价格。</p>
       <p>栏目未指定商品范围时，会显示该模块的全部已购产品，并始终按客户隔离。</p>
     </div>
   </details>
   <button id="ipipd-stop" type="button" hidden>停止查询</button>
 </section>
-<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261028-upstream-price-v1"></script>
+<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261118-city-group-v2"></script>

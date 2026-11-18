@@ -61,6 +61,18 @@ try {
             $null=Start-Process -WindowStyle Hidden -FilePath $mysqlExe -ArgumentList '--no-defaults',"--basedir=$mysqlBase",'--datadir=D:/ipipd-local-validation-runtime/mysql57-data','--bind-address=127.0.0.1','--port=33571',"--sql-mode=$fixtureSqlMode",'--skip-name-resolve','--log_syslog=0','--explicit-defaults-for-timestamp','--tls-version=TLSv1.2','--log-error=D:/ipipd-local-validation-runtime/mysql57-error.log' -PassThru
         }
         Wait-FixturePort 33571
+        # The local fixture runs the same upstream client as production. This
+        # Windows development machine may require its existing HTTP proxy for
+        # api.ipipd.com, so apply it to every local action while the process is
+        # running. The production Web process remains direct by default.
+        $proxyTest=New-Object Net.Sockets.TcpClient
+        try {
+            $proxyTest.Connect('127.0.0.1',7890)
+            $env:IPIPD_HTTP_PROXY='http://127.0.0.1:7890'
+        } catch {
+        } finally {
+            $proxyTest.Dispose()
+        }
         if($Action -in @('Delivery','Recovery','Renewal','Lines','Reset')) {
             $keyPath='D:/ipipd-local-validation-runtime/sandbox-delivery-key.dpapi.xml'
             if(!(Test-Path -LiteralPath $keyPath)) { throw 'Existing delivery key missing; never replace it.' }

@@ -4,6 +4,7 @@ namespace server\ipipd\logic;
 use think\facade\Db;
 use server\ipipd\lib\CatalogRules;
 use server\ipipd\lib\CredentialVault;
+use server\ipipd\lib\ProductGroup;
 use server\ipipd\lib\PurchaseApi;
 use server\ipipd\lib\PurchaseGateway;
 
@@ -47,15 +48,28 @@ class PurchaseService
             $seconds=(int)$host['billing_cycle_time'];
             if (!in_array($seconds,[2592000,5184000,7776000],true)) { throw new \DomainException('仅支持精确 30/60/90 天'); }
             $days=(int)($seconds/86400); $pricing=ProductPricing::quoteMapped($product,$mapping,$days);
-            if ($pricing['price']!==$host['first_payment_amount']) { throw new \DomainException('首版不接管优惠、零元或被改价的采购'); }
+            if ($pricing['price']!==$host['first_payment_amount']) { throw new \DomainException('商品基础售价在报价后发生变化，请重新下单'); }
             $resource=json_decode($mapping['resource'],true);
             if (!is_array($resource)) { throw new \DomainException('资源映射无效'); }
-            $ispType=(int)$resource['ispType'];
-            if (array_key_exists('ipipd_isp_type',$custom)) {
-                if (!is_scalar($custom['ipipd_isp_type']) || !in_array((string)$custom['ipipd_isp_type'],['1','2'],true)) throw new \DomainException('IP 类型参数无效');
-                $ispType=(int)$custom['ipipd_isp_type'];
+            $mappingResource=$resource;
+            $variantKey='';
+            if(ProductGroup::isGrouped($mappingResource)) {
+                if(!is_string($custom['ipipd_variant_key'] ?? null) || !preg_match('/^[a-f0-9]{64}$/D',$custom['ipipd_variant_key'])) {
+                    throw new \DomainException('缺少商品线路选择');
+                }
+                $variantKey=$custom['ipipd_variant_key'];
+                $variant=ProductGroup::variant($mappingResource,$variantKey);
+                $resource=ProductGroup::resourceForVariant($mappingResource,$variant);
+            } else {
+                foreach(['businessType','ispType','tag'] as $field) {
+                    if(!array_key_exists($field,$resource))throw new \DomainException('资源映射无效');
+                }
+                if (array_key_exists('ipipd_isp_type',$custom)) {
+                    if (!is_scalar($custom['ipipd_isp_type']) || !in_array((string)$custom['ipipd_isp_type'],['1','2'],true)) throw new \DomainException('IP 类型参数无效');
+                    $resource['ispType']=(int)$custom['ipipd_isp_type'];
+                }
             }
-            $resource['ispType']=$ispType;
+            $ispType=(int)$resource['ispType'];
             $normalized=CatalogRules::rows((int)$mapping['server_id'],['cityCode'=>$resource['cityCode'],'ispType'=>$resource['ispType'],
                 'tag'=>$resource['tag'],'businessType'=>$resource['businessType']],[array_merge($resource,['availableCount'=>1])]);
             $server=Db::name('server')->where('id',$mapping['server_id'])->lock(true)->find();
@@ -71,15 +85,19 @@ class PurchaseService
                 if (!is_scalar($custom['ipipd_cidr'])) throw new \DomainException('网段参数无效');
                 $cidr=trim((string)$custom['ipipd_cidr']);
             }
-            if ($ispType!==(int)json_decode($mapping['resource'],true)['ispType'] || $lineTag!==$resource['tag'] || $cidr!=='') {
+            $defaultIsp=ProductGroup::isGrouped($mappingResource)?null:(int)$mappingResource['ispType'];
+            $defaultTag=ProductGroup::isGrouped($mappingResource)?null:$mappingResource['tag'];
+            if ($variantKey!=='' || $ispType!==$defaultIsp || $lineTag!==$defaultTag || $cidr!=='') {
                 $gateway=$this->gateway(['server_id'=>(int)$mapping['server_id'],'fingerprint'=>$source['fingerprint']]);
                 if (!method_exists($gateway,'verifyLineSelection')) throw new \DomainException('当前接口不支持线路选择');
                 $selected=$gateway->verifyLineSelection($resource,$lineTag,$cidr);
                 $resource['tag']=$selected['tag']; $resource['line_id']=$selected['line_id'];
                 if ($selected['cidr']!=='') $resource['cidr']=$selected['cidr'];
             }
+            $cost=PurchasePricePolicy::costForOrder($mapping,$days,$pricing['price'],$variantKey);
             $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$pricing['price'],
-                'field_policy'=>self::FIELD_POLICY];
+                'upstream_cost'=>$cost,'variant_key'=>$variantKey,'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
+                'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>self::FIELD_POLICY];
             // Keep the selected line/CIDR in the immutable purchase snapshot;
             // the local product mapping remains the operator's default.
             $data['resource']=$resource;
@@ -104,21 +122,38 @@ class PurchaseService
             (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0 ||
             $host['billing_cycle']!=='recurring_prepayment' || (int)$host['billing_cycle_time']!==$s['data']['days']*86400 ||
             $host['first_payment_amount']!==$s['data']['unit_price']) { throw new \DomainException('订单付款、退款、计费或产品归属需人工核实'); }
-        // Native after_order_create hooks can change ONLY the bill total. A correct host item
-        // alone is not sufficient proof of the amount charged. Initial rollout excludes
-        // discount/credit-adjustment line items; platform balance payment uses order.credit.
+        // Native promotions and manual adjustments may lower the order, but every
+        // IPIPD item must still cover its frozen upstream cost and minimum margin.
+        $mapping=$this->table('product')->where('product_id',$s['product_id'])->find();
+        if (!$mapping) { throw new \DomainException('商品资源映射缺失，禁止自动采购'); }
+        $minimum=PurchasePricePolicy::minimumForSnapshot($s['data'],$mapping,(int)$s['data']['days'],$s['data']['unit_price']);
         $allItems=Db::name('order_item')->where('order_id',$s['order_id'])->lock(true)->select()->toArray();
-        $total='0.00'; $items=[];
+        $total='0.00'; $items=[]; $adjustments='0.00';
         foreach ($allItems as $billItem) {
-            if (!is_string($billItem['amount']) || !preg_match('/^[0-9]+\.[0-9]{2}$/D',$billItem['amount'])) {
-                throw new \DomainException('首版不接管负数优惠子项或异常金额');
+            $amount=PurchasePricePolicy::amount($billItem['amount'] ?? null);
+            $total=bcadd($total,$amount,2);
+            $sameHost=(int)$billItem['host_id']===(int)$s['host_id'];
+            if ($sameHost && $billItem['type']==='host') {
+                $items[]=$billItem;
+            } elseif ($sameHost && PurchasePricePolicy::isAdjustmentType($billItem['type'])) {
+                if ((int)$billItem['client_id']!==(int)$s['client_id'] ||
+                    ((int)$billItem['product_id']!==0 && (int)$billItem['product_id']!==(int)$s['product_id'])) {
+                    throw new \DomainException('优惠子项归属异常，禁止自动采购');
+                }
+                $adjustments=bcadd($adjustments,$amount,2);
+            } elseif ($sameHost && bccomp($amount,'0.00',2)<0) {
+                throw new \DomainException('订单包含无法核验的负数子项，禁止自动采购');
+            } elseif ((int)$billItem['host_id']===0 && bccomp($amount,'0.00',2)<0) {
+                throw new \DomainException('订单包含未关联产品的优惠子项，需人工核实');
             }
-            $total=bcadd($total,$billItem['amount'],2);
-            if ((int)$billItem['host_id']===(int)$s['host_id'] && $billItem['type']==='host') { $items[]=$billItem; }
         }
         if (bccomp($total,$order['amount'],2)!==0) { throw new \DomainException('订单总额与子项不一致，禁止采购'); }
         if (count($items)!==1 || (int)$items[0]['rel_id']!==(int)$s['host_id'] || (int)$items[0]['client_id']!==(int)$s['client_id'] ||
             (int)$items[0]['product_id']!==(int)$s['product_id'] || $items[0]['amount']!==$s['data']['unit_price']) { throw new \DomainException('付款子项缺失、重复或金额不匹配'); }
+        $net=bcadd($items[0]['amount'],$adjustments,2);
+        if (bccomp($net,$minimum,2)<0) {
+            throw new \DomainException('优惠后实付金额低于采购成本及最低利润，禁止自动采购；请人工核实');
+        }
         return [$host,$items[0]];
     }
     /** Called by the native payment entry BEFORE credit deduction or gateway creation. */

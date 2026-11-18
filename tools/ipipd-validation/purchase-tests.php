@@ -378,6 +378,17 @@ $test('F22: REAL ThinkPHP BeforeUpdate event prevents native replay reset BEFORE
         eqP(Db::name('host')->where('id',$h2)->value('status'),'Pending');
     } finally { putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_DELIVERY_READ_ENABLED'); \think\Model::setEvent(null); \think\Container::setInstance($previous); }
 });
+$test('F23: configured minimum profit is calculated from frozen upstream cost and malformed policy fails closed',function () {
+    try {
+        putenv('IPIPD_MIN_PROFIT_PERCENT=25');
+        eqP(\server\ipipd\logic\PurchasePricePolicy::minimumNet('8.00'),'10.00');
+        eqP(\server\ipipd\logic\PurchasePricePolicy::minimumNet('8.01'),'10.02');
+        putenv('IPIPD_MIN_PROFIT_PERCENT=bad');
+        rejectP(function () { \server\ipipd\logic\PurchasePricePolicy::minimumNet('8.00'); });
+    } finally {
+        putenv('IPIPD_MIN_PROFIT_PERCENT');
+    }
+});
 require __DIR__.'/purchase-integration-cases.php';
 require __DIR__.'/cart-integration-cases.php';
 require __DIR__.'/recovery-cases.php';

@@ -6,12 +6,12 @@
   var id = root.dataset.productId, sequence = 0, accepted = false, adding = false;
   var optionsStatus = document.getElementById('ipipd-order-options-status');
   var region = document.getElementById('ipipd-order-region');
-  var isp = document.getElementById('ipipd-order-isp');
   var ispTypeGroup = document.getElementById('ipipd-order-isp-type');
   var line = document.getElementById('ipipd-order-line');
   var cidr = document.getElementById('ipipd-order-cidr');
+  var priceElement = document.getElementById('ipipd-order-price');
   var add = document.getElementById('ipipd-order-add');
-  var options = [], typeOptions = [];
+  var options = [], typeOptions = [], currencyCode = '';
   function valueOf(group) {
     var checked = group.querySelector ? group.querySelector('input:checked') : null;
     return checked ? checked.value : (group._value || '');
@@ -26,8 +26,18 @@
       var input = card.querySelector('input'); card.classList.toggle('is-selected', !!input && input.checked);
     });
   }
+  function selectedLine() {
+    var key = valueOf(line);
+    return options.find(function (item) { return (item.variant_key || item.tag) === key; }) || null;
+  }
   function config() {
-    return {product_id:Number(id),qty:1,config_options:{ipipd_isp_type:valueOf(ispTypeGroup),ipipd_line_tag:valueOf(line),ipipd_cidr:valueOf(cidr)}};
+    var item = selectedLine() || {};
+    return {product_id:Number(id),qty:1,config_options:{
+      ipipd_variant_key:item.variant_key || '',
+      ipipd_isp_type:item.isp_type || valueOf(ispTypeGroup),
+      ipipd_line_tag:item.tag || '',
+      ipipd_cidr:valueOf(cidr)
+    }};
   }
   function choice(group, name, value, titleText, stock, checked) {
     var card = document.createElement('label'); card.className = 'ipipd-choice';
@@ -44,10 +54,9 @@
     var country = info.country_name || data.country_name || info.country_code || data.country_code || '—';
     var city = info.city_name || data.city_name || info.city_code || data.city_code || '—';
     region.textContent = country + (city && city !== '—' ? ' - ' + city : '');
-    isp.textContent = data.isp_name || (Number(data.isp_type) === 2 ? '原生 IP' : Number(data.isp_type) === 1 ? '广播 IP' : '—');
   }
   function populateCidrs() {
-    var current = valueOf(cidr), selected = options.find(function (item) { return item.tag === valueOf(line); });
+    var current = valueOf(cidr), selected = selectedLine();
     var availableCidrs = selected && Array.isArray(selected.cidrs) ? selected.cidrs : [];
     var validCurrent = current === '' || availableCidrs.some(function (item) { return item.cidr === current; });
     var effective = validCurrent ? current : '';
@@ -67,7 +76,6 @@
     if (!typeOptions.some(function(item){return Number(item.isp_type)===defaultType;})) defaultType=Number(typeOptions[0].isp_type);
     typeOptions.forEach(function(item){ var type=Number(item.isp_type); choice(ispTypeGroup,'ipipd-isp-type',String(type),item.isp_name||(type===2?'原生 IP':'广播 IP'),null,type===defaultType); });
     ispTypeGroup._value=String(defaultType); setDisabled(ispTypeGroup,typeOptions.length<1); refreshChoiceStyles(ispTypeGroup);
-    isp.textContent=(typeOptions.find(function(item){return Number(item.isp_type)===defaultType;})||{}).isp_name||'—';
   }
   function populateLines(data) {
     var selectedType=typeOptions.find(function(item){return Number(item.isp_type)===Number(valueOf(ispTypeGroup));});
@@ -76,11 +84,15 @@
     options.forEach(function (item) {
       var tag = item.tag;
       var title = item.line_name || item.tag_name || tag;
-      choice(line, 'ipipd-line', tag, title, item.available_count, tag === current);
+      var key = item.variant_key || tag;
+      choice(line, 'ipipd-line', key, title, item.available_count, key === current);
     });
-    var defaultTag = data.default_tag && options.some(function (item) { return item.tag === data.default_tag; }) ? data.default_tag : (options[0] && options[0].tag);
-    Array.from(line.querySelectorAll ? line.querySelectorAll('input') : []).forEach(function (input) { input.checked = input.value === (current && options.some(function (item) { return item.tag === current; }) ? current : defaultTag); });
-    line._value = defaultTag || '';
+    var defaultKey = data.default_variant_key && options.some(function (item) { return (item.variant_key || item.tag) === data.default_variant_key; })
+      ? data.default_variant_key
+      : (options[0] && (options[0].variant_key || options[0].tag));
+    var chosenKey = current && options.some(function (item) { return (item.variant_key || item.tag) === current; }) ? current : defaultKey;
+    Array.from(line.querySelectorAll ? line.querySelectorAll('input') : []).forEach(function (input) { input.checked = input.value === chosenKey; });
+    line._value = chosenKey || '';
     setDisabled(line, !options.length); refreshChoiceStyles(line);
     populateCidrs();
     optionsStatus.textContent = options.length ? '' : '当前商品暂无可用配置。';
@@ -89,6 +101,7 @@
     try {
       var response = await window.Axios.get('/ipipd/public/product/' + id + '/options');
       if (!response || !response.data || response.data.status !== 200 || !response.data.data) throw new Error('Unavailable');
+      currencyCode = String(response.data.data.currency_code || '');
       populateResource(response.data.data);
       populateIspTypes(response.data.data);
       populateLines(response.data.data);
@@ -98,8 +111,21 @@
       setDisabled(line, true); setDisabled(cidr, true); add.disabled = true;
     }
   }
+  function currencyLabel() {
+    var symbols = {CNY:'¥',USD:'$',HKD:'HK$',EUR:'€',GBP:'£',JPY:'¥'};
+    return symbols[currencyCode] || (currencyCode ? currencyCode + ' ' : '');
+  }
+  function showPrice(data, total) {
+    var cycle = String(data.billing_cycle || '').trim();
+    if (!cycle) {
+      var durationDays = Math.round(Number(data.duration) / 86400);
+      if (durationDays > 0) cycle = durationDays + ' 天';
+    }
+    priceElement.textContent = currencyLabel() + total.toFixed(2) + (cycle ? ' / ' + cycle : '');
+  }
   async function quote() {
     var current = ++sequence; accepted = false; add.disabled = true;
+    priceElement.textContent = '正在读取价格…';
     try {
       var response = await window.Axios.post('/product/' + id + '/config_option', config());
       if (current !== sequence) return;
@@ -107,15 +133,16 @@
       var data = response.data.data;
       var price = Number(data.price), total = data.price_total === undefined ? price : Number(data.price_total);
       if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(total) || total !== price) throw new Error('Unsupported price');
-      accepted = true; add.disabled = adding;
+      showPrice(data, total); accepted = true; add.disabled = adding;
     } catch (_) {
       if (current === sequence) {
+        priceElement.textContent = '暂不可购买';
         optionsStatus.textContent = '当前配置暂不可购买，请选择其他配置。';
       }
     }
   }
   line.addEventListener('change', function () { line._value = valueOf(line); refreshChoiceStyles(line); populateCidrs(); quote(); });
-  ispTypeGroup.addEventListener('change', function () { ispTypeGroup._value=valueOf(ispTypeGroup); refreshChoiceStyles(ispTypeGroup); isp.textContent=(typeOptions.find(function(item){return Number(item.isp_type)===Number(ispTypeGroup._value);})||{}).isp_name||'—'; populateLines({}); quote(); });
+  ispTypeGroup.addEventListener('change', function () { ispTypeGroup._value=valueOf(ispTypeGroup); refreshChoiceStyles(ispTypeGroup); populateLines({}); quote(); });
   cidr.addEventListener('change', function () { cidr._value = valueOf(cidr); refreshChoiceStyles(cidr); quote(); });
   add.addEventListener('click', async function () {
     if (!accepted || adding) return;

@@ -17,24 +17,42 @@ try {
             if (is_file($file)) require $file;
         }
     },true,true);
-    $server=\think\facade\Db::name('server')->where('id',7)->find();
-    if (!$server || $server['url']!=='https://api-sandbox.ipipd.com' || $server['module']!=='ipipd') throw new RuntimeException('source');
-    $api=\server\ipipd\logic\ServerProvider::client(7);
-    $locations=\server\ipipd\lib\CatalogDirectory::locations($api->locations());
+    $serverId=0;$api=null;$rows=null;
     $query=['countryCode'=>'USA','ispType'=>2,'tag'=>'NONE'];
-    $rows=\server\ipipd\lib\CatalogRules::rows(7,$query,$api->available($query));
+    foreach(\think\facade\Db::name('server')->where('module','ipipd')->where('url','https://api-sandbox.ipipd.com')
+        ->where('status',1)->where('upstream_use',0)->order('id')->select()->toArray() as $server) {
+        try {
+            $candidate=\server\ipipd\logic\ServerProvider::client((int)$server['id']);
+            $candidateRows=\server\ipipd\lib\CatalogRules::rows((int)$server['id'],$query,$candidate->available($query));
+            if($candidateRows){$serverId=(int)$server['id'];$api=$candidate;$rows=$candidateRows;break;}
+        } catch(Throwable $ignored) {}
+    }
+    if(!$serverId||!$api||!$rows)throw new RuntimeException('No readable sandbox inventory source');
+    $locations=\server\ipipd\lib\CatalogDirectory::locations($api->locations());
     $names=array_column($locations['cities'],'name','code');
     $items=[];
     foreach ($rows as $row) {
         $resource=$row['resource'];
-        if (isset($items[$resource['cityCode']])) throw new RuntimeException('duplicate city');
-        $items[$resource['cityCode']]=[
-            'city'=>$names[$resource['cityCode']] ?? $resource['cityCode'],
-            'city_code'=>$resource['cityCode'], 'actual_business_type'=>$resource['businessType'],
-            'available_count'=>$row['available_count']
+        $cityCode=$resource['cityCode'];
+        if(!isset($items[$cityCode])) {
+            $items[$cityCode]=[
+                'city'=>$names[$cityCode] ?? $cityCode,
+                'city_code'=>$cityCode,
+                'variants'=>[],
+                'max_available_count'=>0,
+            ];
+        }
+        $items[$cityCode]['variants'][]=[
+            'business_type'=>$resource['businessType'],
+            'isp_type'=>$resource['ispType'],
+            'tag'=>$resource['tag'],
+            'available_count'=>$row['available_count'],
         ];
+        $items[$cityCode]['max_available_count']=max($items[$cityCode]['max_available_count'],$row['available_count']);
     }
-    echo json_encode(['environment'=>'sandbox','query'=>$query,'inventory_requests'=>1,'row_count'=>count($rows),'items'=>array_values($items)],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT).PHP_EOL;
+    foreach($items as &$item)$item['variant_count']=count($item['variants']);
+    unset($item);
+    echo json_encode(['environment'=>'sandbox','server_id'=>$serverId,'query'=>$query,'inventory_requests'=>1,'route_count'=>count($rows),'city_group_count'=>count($items),'items'=>array_values($items)],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT).PHP_EOL;
 } catch (Throwable $e) {
     echo 'Read-only city catalog check failed: '.get_class($e).PHP_EOL; exit(1);
 }

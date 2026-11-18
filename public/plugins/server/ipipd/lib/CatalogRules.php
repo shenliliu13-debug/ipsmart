@@ -57,6 +57,18 @@ class CatalogRules
         }
         return number_format(round($number, 2, PHP_ROUND_HALF_UP), 2, '.', '');
     }
+    public static function salePrice($value)
+    {
+        if (!is_int($value) && !is_float($value) &&
+            !(is_string($value) && preg_match('/^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?$/D', $value))) {
+            throw new \DomainException('销售价格格式异常，请填写最多两位小数的金额');
+        }
+        $number = (float)$value;
+        if (!is_finite($number) || $number <= 0 || $number > 999999.99) {
+            throw new \DomainException('销售价格必须大于 0 且不超过 999999.99');
+        }
+        return number_format(round($number, 2, PHP_ROUND_HALF_UP), 2, '.', '');
+    }
     public static function currency($value)
     {
         if (!is_string($value) || !preg_match('/^[A-Z]{3}$/D', $value)) {
@@ -85,11 +97,12 @@ class CatalogRules
             $resource = ['countryCode'=>$country, 'cityCode'=>$city, 'businessType'=>$business,
                 'ispType'=>$query['ispType'], 'tag'=>$query['tag']];
             // Country is validated but city is the upstream identity; never use display names.
-            $key = hash('sha256', json_encode([(int)$serverId,$city,$business,$query['ispType'],$query['tag']]));
+            $key = ProductGroup::variantKey($serverId,$country,$city,$business,$query['ispType'],$query['tag']);
             if (isset($result[$key])) { throw new \DomainException('上游返回重复资源，已停止导入'); }
             $name = self::name('IPIPD '.$country.' '.$city.' '.$business);
             $cityName=CatalogDirectory::label($row['name'] ?? ($row['nameEn'] ?? ''),$city);
-            $result[$key] = ['key'=>$key, 'name'=>$name, 'city_name'=>$cityName, 'resource'=>$resource, 'available_count'=>$row['availableCount']];
+            $result[$key] = ['key'=>$key, 'group_key'=>ProductGroup::key($serverId,$country,$city),
+                'name'=>$name, 'city_name'=>$cityName, 'resource'=>$resource, 'available_count'=>$row['availableCount']];
         }
         return array_values($result);
     }
@@ -119,7 +132,7 @@ class CatalogRules
             if (isset($row['active']) && !is_bool($row['active'])) {
                 throw new \DomainException('上游目录 active 格式异常');
             }
-            $key = hash('sha256', json_encode([(int)$serverId,$city,$business,$query['ispType'],$query['tag']]));
+            $key = ProductGroup::variantKey($serverId,$country,$city,$business,$query['ispType'],$query['tag']);
             if (array_key_exists($key, $result)) throw new \DomainException('上游返回重复资源，已停止库存同步');
             $result[$key] = (($row['active'] ?? true) === false) ? 0 : $row['availableCount'];
         }

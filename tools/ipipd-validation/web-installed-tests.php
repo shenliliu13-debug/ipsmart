@@ -76,16 +76,15 @@ $menuOptions=httpLocal('GET',$admin.'/ipipd/options',[],$jwt);
 $clientMenu=(int)($menuOptions['json']['data']['client_menus'][0]['id']??0);
 if (!$clientMenu) { $createdMenu=httpLocal('POST',$admin.'/ipipd/client_menu',['name'=>'IPIPD 代理'],$jwt); $clientMenu=(int)($createdMenu['json']['data']['id']??0); }
 if (!$clientMenu) { throw new RuntimeException('No compatible native customer menu'); }
-$input=['preview_token'=>$previewToken,'product_group_id'=>$groupId,'client_menu_id'=>$clientMenu,'selected'=>[['key'=>$rows[0]['key'],'name'=>'IPIPD LOCAL HTTP TEST - NOT FOR SALE']]];
+$input=['preview_token'=>$previewToken,'product_group_id'=>$groupId,'client_menu_id'=>$clientMenu,'selected'=>[['key'=>$rows[0]['key'],'name'=>'IPIPD LOCAL HTTP TEST - NOT FOR SALE','sale_price'=>'42.00']]];
 $r=httpLocal('POST',$admin.'/ipipd/server/'.$serverId.'/import',$input,$jwt);
 checkWeb('W12 synthetic catalog imported through REAL HTTP and native ProductModel',($r['json']['status']??0)===200,$r);
 $productId=(int)$r['json']['data']['items'][0]['product_id'];
 $product=$pdo->query('SELECT hidden,auto_setup,qty,price,cycle FROM idcsmart_product WHERE id='.$productId)->fetch(PDO::FETCH_ASSOC);
-checkWeb('W13 imported product initially hidden, auto-setup disabled and upstream-priced',(int)$product['hidden']===1 && (int)$product['auto_setup']===0 && $product['price']==='35.00' && $product['cycle']==='30 天');
+checkWeb('W13 imported product is published, auto-setup disabled and uses configured sale price',(int)$product['hidden']===0 && (int)$product['auto_setup']===0 && $product['price']==='42.00' && $product['cycle']==='30 天');
 $r2=httpLocal('POST',$admin.'/ipipd/server/'.$serverId.'/import',$input,$jwt);
 checkWeb('W14 repeated HTTP import returns same product',($r2['json']['status']??0)===200 && $r2['json']['data']['items'][0]['product_id']===$productId,$r2);
-$r=httpLocal('GET','/console/v1/ipipd/public/product/'.$productId.'/options');
-checkWeb('W13A anonymous public options reject hidden imported product',($r['json']['status']??0)===400,$r);
+checkWeb('W13A imported product is visible in the native product table',(int)$pdo->query('SELECT hidden FROM idcsmart_product WHERE id='.$productId)->fetchColumn()===0);
 $customerId=(int)$pdo->query("SELECT id FROM idcsmart_client WHERE email='ipipd-local@example.invalid'")->fetchColumn();
 if (!$customerId) {
     $r=httpLocal('POST',$admin.'/client',['username'=>'IPIPD Local User','email'=>'ipipd-local@example.invalid','password'=>'LocalClient-Test-2026!','repassword'=>'LocalClient-Test-2026!'],$jwt);
@@ -98,7 +97,9 @@ checkWeb('W16 native customer password login',($r['json']['status']??0)===200 &&
 $r=httpLocal('GET',$admin.'/ipipd/options',[],$customerJwt); checkWeb('W17 customer token cannot use administrator module routes',in_array($r['json']['status']??$r['http'],[401,403],true),$r);
 $r=httpLocal('GET','/console/v1/ipipd/host/1/delivery',[],$customerJwt);
 checkWeb($cartPhase?'W18 customer cannot read another customer host delivery':'W18 disabled delivery returns service unavailable',($r['json']['status']??0)===($cartPhase?403:503),$r);
-$r=httpLocal('POST','/console/v1/cart',['product_id'=>$productId,'qty'=>1,'config_options'=>['days'=>30]],$customerJwt); checkWeb('W19 hidden fixture product rejected by native cart',($r['json']['status']??0)===400,$r);
+$pdo->exec('UPDATE idcsmart_product SET hidden=1 WHERE id='.$productId);
+$r=httpLocal('POST','/console/v1/cart',['product_id'=>$productId,'qty'=>1,'config_options'=>['days'=>30]],$customerJwt); checkWeb('W19 deliberately hidden fixture product rejected by native cart',($r['json']['status']??0)===400,$r);
+$pdo->exec('UPDATE idcsmart_product SET hidden=0 WHERE id='.$productId);
 $r=httpLocal('GET',$admin.'/product/'.$productId.'/server/config_option?type=server&rel_id='.$serverId,[],$jwt);
 checkWeb('W20 native product configuration embeds module catalog',($r['json']['status']??0)===200 && strpos(json_encode($r['json']['data']??[]),'ipipd-catalog')!==false,$r);
 if ($cartPhase) {

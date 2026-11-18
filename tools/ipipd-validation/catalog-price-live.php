@@ -81,14 +81,16 @@ try {
         'ispType'=>2,
         'tag'=>'NONE',
     ]);
-    $priced = null;
+    $priced = null;$pricedVariant=null;
     foreach ($preview['rows'] as $row) {
-        if ($row['key'] === $target['key']) { $priced = $row; break; }
+        foreach($row['variants'] ?? [] as $variant) {
+            if($variant['key']===$target['key']) { $priced=$row; $pricedVariant=$variant; break 2; }
+        }
     }
-    if (!$priced || empty($priced['upstream_price']) || empty($priced['currency'])) {
+    if (!$priced || !$pricedVariant || empty($pricedVariant['upstream_price']) || empty($pricedVariant['currency'])) {
         throw new RuntimeException('Preview did not include a trustworthy upstream price');
     }
-    if ((float)$priced['upstream_price'] <= 0 || !preg_match('/^[A-Z]{3}$/D', $priced['currency'])) {
+    if ((float)$pricedVariant['upstream_price'] <= 0 || !preg_match('/^[A-Z]{3}$/D', $pricedVariant['currency'])) {
         throw new RuntimeException('Preview price or currency is invalid');
     }
     if ((int)\think\facade\Db::name('product')->count() !== $productCount ||
@@ -100,10 +102,14 @@ try {
         'environment'=>'sandbox',
         'server_id'=>$serverId,
         'query'=>['cityCode'=>$target['resource']['cityCode'], 'ispType'=>2, 'tag'=>'NONE'],
-        'resource'=>$priced['resource'],
-        'available_count'=>$priced['available_count'],
-        'upstream_price'=>$priced['upstream_price'],
-        'currency'=>$priced['currency'],
+        'group_resource'=>$priced['resource'],
+        'variant_count'=>count($priced['variants']),
+        'variant_business_type'=>$pricedVariant['businessType'],
+        'variant_isp_type'=>$pricedVariant['ispType'],
+        'variant_tag'=>$pricedVariant['tag'],
+        'available_count'=>$pricedVariant['available_count'],
+        'upstream_price'=>$pricedVariant['upstream_price'],
+        'currency'=>$pricedVariant['currency'],
         'products_created'=>0,
         'procurement_or_delivery_created'=>0,
     ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT).PHP_EOL;

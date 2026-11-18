@@ -136,6 +136,32 @@ $test('Y11: renewal lookup queries existing proxy and rejects duplicate pages',f
     $api->lookupRenewal(['proxy_id'=>'P1'],'EXT1','R1');eqP($calls[1][1],['proxyIds'=>['P1'],'current'=>0,'size'=>2]);
     $duplicate=true;rejectP(function()use($api){$api->lookupRenewal(['proxy_id'=>'P1'],'EXT1','R1');});eqP(count($calls),3);
 });
+$test('Y12A: manual renewal discount is accepted above the frozen cost floor and rejected below it',function()use($service,$gateway,$clock){
+    list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);
+    $productId=(int)Db::name('host')->where('id',$h)->value('product_id');
+    $old=Db::name('module_ipipd_product')->where('product_id',$productId)->value('prices');
+    $product=Db::name('product')->where('id',$productId)->find();
+    try{
+        Db::name('product')->where('id',$productId)->update(['price'=>'20.00','cycle'=>'30 天']);
+        Db::name('module_ipipd_product')->where('product_id',$productId)
+            ->update(['prices'=>json_encode([30=>'10.00',60=>'20.00',90=>'30.00'])]);
+        $r=$s->create($h,7,30,renewKeyP(),'20.00');
+        $item=Db::name('order_item')->where('order_id',$r['order_id'])->where('type','ipipd_renew')->find();
+        $manual=Db::name('order_item')->insertGetId(['order_id'=>$r['order_id'],'client_id'=>7,'host_id'=>$h,
+            'product_id'=>$item['product_id'],'type'=>'manual','rel_id'=>0,'amount'=>'-10.01',
+            'description'=>'fixture excessive renewal discount','create_time'=>time()]);
+        Db::name('order')->where('id',$r['order_id'])->update(['amount'=>'9.99','amount_unpaid'=>'9.99']);
+        rejectP(function()use($s,$r){$s->beforePay($r['order_id']);});
+        Db::name('order_item')->where('id',$manual)->update(['amount'=>'-5.00']);
+        Db::name('order')->where('id',$r['order_id'])->update(['amount'=>'15.00','amount_unpaid'=>'15.00']);
+        eqP($s->beforePay($r['order_id']),null);
+        Db::name('order')->where('id',$r['order_id'])->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        $s->paid($r['order_id']);eqP(renewStateP($r['id']),'ready');
+    }finally{
+        Db::name('product')->where('id',$productId)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
+        Db::name('module_ipipd_product')->where('product_id',$productId)->update(['prices'=>$old]);
+    }
+});
 $test('Y12: API preflight requires account currency and explicit disabled auto-renew before billing',function(){
     $q=['proxy_id'=>'P1','resource'=>['countryCode'=>'US','cityCode'=>'SFO','ispType'=>2],'ip'=>'192.0.2.1','port'=>1234,'before_expiry'=>1800000000,'currency'=>'CNY'];
     $i=array_merge($q['resource'],['proxyId'=>'P1','status'=>2,'autoRenew'=>false,'ip'=>$q['ip'],'port'=>1234,'expiresAt'=>'1800000000779']);$currency='CNY';$calls=0;

@@ -3,6 +3,7 @@ namespace server\ipipd\logic;
 
 use server\ipipd\lib\ApiClient;
 use server\ipipd\lib\CatalogRules;
+use server\ipipd\lib\ProductGroup;
 use think\facade\Cache;
 use think\facade\Db;
 
@@ -93,31 +94,9 @@ class StockSync
     private static function refreshMappings(array $mappings, $force)
     {
         if (!$mappings) return self::result();
-        $groups = [];
-        foreach ($mappings as $mapping) {
-            $resource = json_decode($mapping['resource'] ?? '', true);
-            if (!is_array($resource)) continue;
-            try {
-                $query = self::queryForResource($resource);
-            } catch (\Throwable $e) {
-                continue;
-            }
-            $serverId = (int)$mapping['server_id'];
-            $groupKey = hash('sha256', $serverId."\n".json_encode($query));
-            if (!isset($groups[$groupKey])) {
-                $groups[$groupKey] = ['server_id'=>$serverId, 'query'=>$query, 'mappings'=>[]];
-            }
-            $groups[$groupKey]['mappings'][] = [
-                'resource_key'=>(string)$mapping['resource_key'],
-                'product_id'=>(int)$mapping['product_id'],
-            ];
-        }
-
-        $updated = 0;
-        $groupsChecked = 0;
-        $servers = [];
-        foreach ($groups as $group) {
-            $serverId = (int)$group['server_id'];
+        $updated=0;$groupsChecked=0;$servers=[];$queryCache=[];
+        foreach($mappings as $mapping) {
+            $serverId=(int)$mapping['server_id'];
             if (!isset($servers[$serverId])) {
                 $servers[$serverId] = Db::name('server')->where('id', $serverId)
                     ->field('id,module,url,username,password,status,upstream_use')->find();
@@ -128,32 +107,72 @@ class StockSync
             }
             $groupsChecked++;
             try {
-                $counts = self::countsForGroup($server, $group['query'], (bool)$force);
-                if (!is_array($counts)) continue;
-                $updated += self::applyCounts($group['mappings'], $counts);
+                $resource=json_decode($mapping['resource'] ?? '',true);
+                if(!is_array($resource))throw new \DomainException('resource');
+                $grouped=ProductGroup::isGrouped($resource);
+                $country=CatalogRules::code((string)($resource['countryCode'] ?? ''));
+                $city=CatalogRules::code((string)($resource['cityCode'] ?? ''));
+                $variants=ProductGroup::variants($resource);
+                $stocks=[];
+                foreach($variants as &$variant) {
+                    $query=self::queryForVariant($country,$city,$variant);
+                    $cacheKey=hash('sha256',json_encode([$serverId,$query]));
+                    if(!array_key_exists($cacheKey,$queryCache)) {
+                        $queryCache[$cacheKey]=self::countsForQuery($server,$query,(bool)$force);
+                    }
+                    $counts=$queryCache[$cacheKey];
+                    $variantKey=$variant['key'];
+                    if($variantKey===null) {
+                        $variantKey=ProductGroup::variantKey($serverId,$country,$city,
+                            $variant['businessType'],$variant['ispType'],$variant['tag']);
+                    }
+                    $qty=array_key_exists($variantKey,$counts)?$counts[$variantKey]:0;
+                    if(!is_int($qty)||$qty<0)throw new \DomainException('stock');
+                    $variant['available_count']=$qty;
+                    $stocks[]=$qty;
+                }
+                unset($variant);
+                if(!$stocks)throw new \DomainException('empty');
+                // A customer buys exactly one route variant, so the native
+                // product quantity is the maximum sellable variant stock, not
+                // the sum of overlapping city routes.
+                $qty=max($stocks);
+                $resourceChanged=false;$newResource=null;
+                if($grouped) {
+                    $resource['variants']=$variants;
+                    $newResource=json_encode($resource);
+                    $resourceChanged=$newResource!==$mapping['resource'];
+                }
+                if($resourceChanged) {
+                    $mappingChanged=Db::name('module_ipipd_product')->where('resource_key',$mapping['resource_key'])
+                        ->update(['available_count'=>$qty,'resource'=>json_encode($resource)]);
+                } else {
+                    $mappingChanged=Db::name('module_ipipd_product')->where('resource_key',$mapping['resource_key'])
+                        ->where('available_count','<>',$qty)->update(['available_count'=>$qty]);
+                }
+                $productChanged=Db::name('product')->where('id',(int)$mapping['product_id'])->where('qty','<>',$qty)
+                    ->update(['qty'=>$qty,'update_time'=>time()]);
+                if($mappingChanged||$productChanged)$updated++;
             } catch (\Throwable $e) {
-                error_log('IPIPD stock group sync failed for server #'.$serverId.'; existing stock was retained.');
+                error_log('IPIPD stock group sync failed for product #'.(int)$mapping['product_id'].'; existing stock was retained.');
             }
         }
         return ['groups'=>$groupsChecked, 'products'=>count($mappings), 'updated'=>$updated];
     }
 
-    private static function queryForResource(array $resource)
+    private static function queryForVariant($country,$city,array $variant)
     {
-        foreach (['countryCode','cityCode','businessType','ispType','tag'] as $field) {
-            if (!array_key_exists($field, $resource)) throw new \InvalidArgumentException('resource');
-        }
-        $country = CatalogRules::code($resource['countryCode']);
-        $isp = $resource['ispType'];
+        $isp = $variant['ispType'] ?? null;
         if (!in_array($isp, [1,2,'1','2'], true)) throw new \InvalidArgumentException('isp');
         return [
-            'countryCode'=>$country,
+            'cityCode'=>$city,
+            'businessType'=>CatalogRules::code((string)($variant['businessType'] ?? '')),
             'ispType'=>(int)$isp,
-            'tag'=>CatalogRules::code($resource['tag']),
+            'tag'=>CatalogRules::code((string)($variant['tag'] ?? '')),
         ];
     }
 
-    private static function countsForGroup(array $server, array $query, $force)
+    private static function countsForQuery(array $server, array $query, $force)
     {
         $fingerprint = hash('sha256', rtrim((string)$server['url'], '/')."\n".$server['username']."\n".json_encode($query));
         $cacheKey = 'ipipd_stock_v1_'.$fingerprint;
@@ -178,28 +197,6 @@ class StockSync
         } finally {
             Cache::delete($lockKey);
         }
-    }
-
-    private static function applyCounts(array $mappings, array $counts)
-    {
-        $updated = 0;
-        Db::transaction(function () use ($mappings, $counts, &$updated) {
-            foreach ($mappings as $mapping) {
-                $key = $mapping['resource_key'];
-                $productId = (int)$mapping['product_id'];
-                if ($productId < 1) continue;
-                // A successful country query that omits this resource means
-                // that city/business/tag is no longer sellable. Fail closed.
-                $qty = array_key_exists($key, $counts) ? $counts[$key] : 0;
-                if (!is_int($qty) || $qty < 0) continue;
-                $mappingChanged = Db::name('module_ipipd_product')->where('resource_key', $key)
-                    ->where('available_count', '<>', $qty)->update(['available_count'=>$qty]);
-                $productChanged = Db::name('product')->where('id', $productId)->where('qty', '<>', $qty)
-                    ->update(['qty'=>$qty, 'update_time'=>time()]);
-                if ($mappingChanged || $productChanged) $updated++;
-            }
-        });
-        return $updated;
     }
 
     private static function result()

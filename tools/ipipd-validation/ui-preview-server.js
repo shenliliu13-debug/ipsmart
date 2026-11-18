@@ -7,15 +7,16 @@ const directory = path.resolve(__dirname, '../../public/plugins/server/ipipd/tem
 const clientDirectory = path.resolve(directory, '../client');
 const fakeApi = `
 const Axios = async config => {
-  const rows = [{key:'a'.repeat(64),name:'IPIPD USA SFO RESIDENTIAL',resource:{countryCode:'USA',cityCode:'SFO',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:20,existing_product_id:null,upstream_price:'35.00',currency:'CNY'},
-    {key:'b'.repeat(64),name:'IPIPD USA NYC RESIDENTIAL',resource:{countryCode:'USA',cityCode:'NYC',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:8,existing_product_id:88}];
+  const rows = [{key:'a'.repeat(64),name:'IPIPD USA SFO RESIDENTIAL',city_name:'旧金山',resource:{countryCode:'USA',cityCode:'SFO',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:20,existing_product_id:null,upstream_price:'35.00',currency:'CNY'},
+    {key:'b'.repeat(64),name:'IPIPD USA NYC RESIDENTIAL',city_name:'纽约',resource:{countryCode:'USA',cityCode:'NYC',businessType:'RESIDENTIAL',ispType:2,tag:'NONE'},available_count:8,existing_product_id:88,existing_product_name:'我的纽约专线'}];
   let data;
-  if(config.url.endsWith('/options')) data={servers:[{id:5,name:'模拟 IPIPD 接口',url:'https://api-sandbox.ipipd.com'}],groups:[{id:2,name:'代理产品',parent_id:1}],currency_code:'CNY'};
+  if(config.url.endsWith('/options')) data={servers:[{id:5,name:'模拟 IPIPD 接口',url:'https://api-sandbox.ipipd.com'}],groups:[{id:2,name:'代理产品',parent_id:1}],client_menus:[{id:2402,name:'IPIPD 代理'}],mapped_products:[],currency_code:'CNY'};
+  else if(config.url.includes('/directory?')) data={source:'available_locations_summary',countries:[{code:'USA',name:'美国'}],cities:[{code:'SFO',name:'旧金山',country_code:'USA',country_name:'美国'},{code:'NYC',name:'纽约',country_code:'USA',country_name:'美国'}],tags:[{code:'NONE',name:'普通'}]};
   else if(config.url.endsWith('/dictionaries')) data={tags:[{code:'NONE',name:'无标签'}],business_types:[{code:'RESIDENTIAL',name:'住宅代理'}]};
   else if(config.url.endsWith('/preview')) data={rows,preview_token:'c'.repeat(64),expires_at:9999999999};
   else if(config.url.endsWith('/import')) {
-    if(config.data.selected.some(x=>!x.preserve && !x.prices[30])) throw {data:{msg:'必须设置 30 天零售价'}};
-    data={items:config.data.selected.map((x,i)=>({product_id:100+i,action:x.key===rows[1].key?'preserved':'created_published'}))};
+    if(config.data.selected.some(x=>!x.preserve && !x.sale_price)) throw {data:{msg:'必须设置销售价格'}};
+    data={items:config.data.selected.map((x,i)=>({product_id:100+i,action:x.key===rows[1].key?'preserved':'created_published',price:x.sale_price||'35.00',upstream_price:'35.00',currency:'CNY'}))};
   } else if(config.url.endsWith('/initialize')) data={installed:true};
   else throw new Error('Unknown mock endpoint');
   return {data:{status:200,data}};

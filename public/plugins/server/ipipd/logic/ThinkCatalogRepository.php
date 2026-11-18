@@ -45,10 +45,19 @@ class ThinkCatalogRepository implements CatalogRepository
         $row=Db::name('module_ipipd_product')->where('resource_key',$key)->find();
         if ($row) {
             $product=Db::name('product')->where('id',$row['product_id'])->find();
-            if (!$product || $product['type']!=='server' || (int)$product['rel_id']!==(int)$row['server_id']) {
+            if (!$product) {
+                // IDCsmart prevents deletion of a product that is still in use.
+                // A missing product is therefore a stale import record, not a
+                // reason to block discovery. Treat the resource as unimported
+                // and remove the orphan marker before it can be imported again.
+                Db::name('module_ipipd_product')->where('resource_key',$key)->where('product_id',$row['product_id'])->delete();
+                return null;
+            }
+            if ($product['type']!=='server' || (int)$product['rel_id']!==(int)$row['server_id']) {
                 throw new \DomainException('已有映射的本地商品被删除或更换接口，请人工核实，未重新创建');
             }
             $row['product_name']=(string)$product['name'];
+            $row['product_price']=$product['price'];
         }
         return $row;
     }
@@ -56,7 +65,11 @@ class ThinkCatalogRepository implements CatalogRepository
     {
         $group=Db::name('product_group')->where('id',$item['product_group_id'])->where('parent_id','>',0)->find();
         if (!$group || in_array($group['type'] ?? '',['domain','ssl'],true)) { throw new \InvalidArgumentException('请选择普通二级商品分组'); }
-        $price=\server\ipipd\lib\CatalogRules::upstreamPrice($item['upstream_price'] ?? null);
+        $upstreamPrice=\server\ipipd\lib\CatalogRules::upstreamPrice($item['upstream_price'] ?? null);
+        $salePrice=\server\ipipd\lib\CatalogRules::salePrice($item['sale_price'] ?? $upstreamPrice);
+        if (bccomp($salePrice,$upstreamPrice,2)<0) {
+            throw new \DomainException('销售价格不得低于上游价格，未导入');
+        }
         $currency=\server\ipipd\lib\CatalogRules::currency($item['currency'] ?? '');
         $siteCurrency=(string)configuration('currency_code');
         if ($siteCurrency==='' || strtoupper($siteCurrency)!==$currency) {
@@ -68,12 +81,12 @@ class ThinkCatalogRepository implements CatalogRepository
         $id=(int)$created['data']['product_id'];
         $this->requireSuccess($model->updateServer(['id'=>$id,'auto_setup'=>0,'type'=>'server','rel_id'=>$item['server_id'],'show'=>0]));
         $this->requireSuccess($model->updateProduct(['id'=>$id,'name'=>$item['name'],'product_group_id'=>$item['product_group_id'],
-            'description'=>'IPIPD 资源；按导入时上游价格初始化，管理员可在商品基本信息调整售价。库存查询不预留资源。',
+            'description'=>'',
             'hidden'=>0,'stock_control'=>1,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
-            'price'=>$price,'upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
+            'price'=>$salePrice,'upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
         // Explicit exact-day marker; public updateProduct has no natural_month_prepaid parameter.
         $model->where('id',$id)->update(['natural_month_prepaid'=>0]);
-        $model->setPriceCycle($id,$price,'30 天');
+        $model->setPriceCycle($id,$salePrice,'30 天');
         return $id;
     }
     private function requireSuccess($result)
@@ -86,6 +99,19 @@ class ThinkCatalogRepository implements CatalogRepository
         $mapping['prices']=json_encode($mapping['prices']);
         $mapping['create_time']=time();
         Db::name('module_ipipd_product')->insert($mapping);
+    }
+    public function migrateMapping($sourceKey,array $mapping)
+    {
+        if(!is_string($sourceKey)||!preg_match('/^[a-f0-9]{64}$/D',$sourceKey)||
+            !isset($mapping['resource_key'],$mapping['product_id']))throw new \DomainException('旧商品映射迁移参数无效');
+        $changed=Db::name('module_ipipd_product')->where('resource_key',$sourceKey)
+            ->where('product_id',(int)$mapping['product_id'])->update([
+                'resource_key'=>$mapping['resource_key'],
+                'resource'=>json_encode($mapping['resource']),
+                'prices'=>json_encode($mapping['prices']),
+                'available_count'=>(int)$mapping['available_count'],
+            ]);
+        if($changed!==1)throw new \DomainException('旧商品映射已变化，请重新查询后再迁移');
     }
     public function completePreview($hash,array $result)
     {

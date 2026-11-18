@@ -60,9 +60,9 @@ try {
     $input['client_menu_id']=$id; $input['preview_token']=menuPreview($fixtureServerId,$synthetic); $input['selected'][0]['key']=$synthetic[0]['key'];
     $r=menuHttp('POST','/gkctlrjs/v1/ipipd/server/'.$fixtureServerId.'/import',$input,$jwt);
     $fixture=(int)($r['data']['items'][0]['product_id'] ?? 0);
-    menuCheck('N13 new hidden native product and menu commit together'.(($r['status'] ?? 0)===200 ? '' : ' ['.($r['msg'] ?? 'unknown').']'),($r['status'] ?? 0)===200 && $fixture>0);
+    menuCheck('N13 new published native product and menu commit together'.(($r['status'] ?? 0)===200 ? '' : ' ['.($r['msg'] ?? 'unknown').']'),($r['status'] ?? 0)===200 && $fixture>0);
     $p=$pdo->query('SELECT hidden,qty,auto_setup FROM idcsmart_product WHERE id='.$fixture)->fetch(PDO::FETCH_ASSOC);
-    menuCheck('N14 imported fixture remains hidden with stock snapshot and no automatic setup',(int)$p['hidden']===1 && (int)$p['qty']===1 && (int)$p['auto_setup']===0);
+    menuCheck('N14 imported fixture is published with stock snapshot and no automatic setup',(int)$p['hidden']===0 && (int)$p['qty']===1 && (int)$p['auto_setup']===0);
     $encoded=openssl_encrypt('LocalClient-Test-2026!','AES-128-CBC','idcsmart.finance',0,'9311019310287172');
     foreach (['ipipd-purchase@example.invalid','ipipd-other@example.invalid'] as $email) {
         $r=menuHttp('POST','/console/v1/login',['type'=>'password','account'=>$email,'password'=>$encoded,'remember_password'=>0]); $client=$r['data']['jwt'] ?? ''; menuCheck('N15 native customer login '.$email,(bool)$client);

@@ -9,7 +9,7 @@ function page(readyState, confirm = true, failQuery = 0) {
   function node() { return {value:'',dataset:{},children:[],listeners:{},textContent:'',disabled:false,
     addEventListener(n,f) { this.listeners[n]=f; }, appendChild(n) { this.children.push(n); },
     replaceChildren() { this.children=[]; }, setAttribute() {}}; }
-  const fields={}, calls=[], events={}, behavior={};
+  const fields={}, calls=[], events={}, behavior={}, confirmations=[];
   const root=node(); root.dataset.serverId='0';
   root.querySelector = selector => selector==='#ipipd-business'?null:(fields[selector] || (fields[selector]=node()));
   const document={readyState, getElementById:()=>root, createElement:node,
@@ -17,31 +17,38 @@ function page(readyState, confirm = true, failQuery = 0) {
   const reply=data=>{
     if (data.rows) data.rows.forEach(row => { row.existing_product_name=behavior.missingName?null:(behavior.localName || '我的洛杉矶专线'); });
     if (behavior.rowCount && data.rows && data.rows.length) {
-      data.rows=Array.from({length:behavior.rowCount},(_,i)=>({...data.rows[0],key:'resource-'+i}));
+      const base=data.rows[0];
+      data.rows=Array.from({length:behavior.rowCount},(_,i)=>({...base,key:'resource-'+i,
+        variants:base.variants.map(v=>Object.assign({},v,{key:'resource-'+i+'-variant'}))}));
     }
     return {data:{status:200,data}};
   };
   let queryCount=0;
-  const context=vm.createContext({document,setTimeout:fn=>fn(),window:{confirm:()=>confirm,location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},Axios:async req=>{
+  const context=vm.createContext({document,setTimeout:fn=>fn(),window:{confirm:message=>{confirmations.push(message);return confirm;},location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},Axios:async req=>{
     calls.push(req);
     if(req.url.endsWith('/options')) return reply({currency_code:'CNY',servers:[{id:7,name:'sandbox',url:'https://api-sandbox.ipipd.com'}],groups:[],client_menus:[],mapped_products:[]});
     if(req.url.includes('/directory?')) {
       if(behavior.summaryFail)throw new Error('summary unavailable');
-      const data=reply({source:'available_locations_summary',countries:[{code:'USA',name:'美国'},{code:'CAN',name:'加拿大'}],cities:[{code:'USACALLAX',name:'洛杉矶',country_code:'USA',country_name:'美国'},{code:'CANTOR',name:'多伦多',country_code:'CAN',country_name:'加拿大'}],tags:[{code:'NONE',name:'普通'}]});
+      const tags=behavior.tags || [{code:'NONE',name:'普通'}];
+      const data=reply({source:'available_locations_summary',countries:[{code:'USA',name:'美国'},{code:'CAN',name:'加拿大'}],cities:[{code:'USACALLAX',name:'洛杉矶',country_code:'USA',country_name:'美国'},{code:'CANTOR',name:'多伦多',country_code:'CAN',country_name:'加拿大'}],tags});
       if(behavior.usaOnly){data.data.data.countries=data.data.data.countries.slice(0,1);data.data.data.cities=data.data.data.cities.slice(0,1);}
       if(behavior.directoryResolvers) return new Promise(resolve=>behavior.directoryResolvers.push({resolve,data}));
       return data;
     }
     if(req.url.endsWith('/preview')) {
-      queryCount++; if(queryCount===failQuery||behavior.fail)throw new Error('simulated network failure');
+      queryCount++; if(behavior.responseFailure)throw {data:behavior.responseFailure};
+      if(queryCount===failQuery||behavior.fail)throw new Error('simulated network failure');
       if(behavior.onQuery)behavior.onQuery();
-      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:(req.data.cityCode&&behavior.key)||'key-'+queryCount,name:'existing',existing_product_id:behavior.newResource?null:7,resource:{countryCode:req.data.countryCode||'USA',cityCode:req.data.countryCode==='CAN'?'CANTOR':'USACALLAX',businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:'35.00',currency:'CNY'}]});
+      const city=req.data.countryCode==='CAN'?'CANTOR':'USACALLAX';
+      const groupKey=behavior.key||'group-'+city;
+      const existing=behavior.newResource || (behavior.existingOnlyOnTag && req.data.tag!==behavior.existingOnlyOnTag)?null:7;
+      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:'35.00',currency:'CNY',variants:[{key:groupKey+'-'+req.data.ispType+'-'+(req.data.tag||'ALL'),businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag,available_count:behavior.zero?0:999,upstream_price:'35.00',currency:'CNY'}]}]});
     }
     if(req.url.endsWith('/import')) return reply({items:[{product_id:7,action:'preserved'}]});
     throw new Error('unexpected route');
   }});
   vm.runInContext(source,context);
-  return {calls,events,document,root,behavior,get:name=>root.querySelector('#ipipd-'+name),repeat:()=>vm.runInContext(source,context)};
+  return {calls,events,document,root,behavior,confirmations,get:name=>root.querySelector('#ipipd-'+name),repeat:()=>vm.runInContext(source,context)};
 }
 let passed=0;
 async function test(name,fn) { await fn(); passed++; console.log('PASS '+name); }
@@ -65,10 +72,25 @@ async function preview(p) {
   await test('C03 existing import sends preserve-only payload and clears preview',async()=>{
     const p=page('complete'); await preview(p); await p.get('import').listeners.click();
     const call=p.calls.find(c=>c.url.endsWith('/import'));
-    assert.equal(JSON.stringify(call.data.selected),JSON.stringify([{key:'key-1',preserve:true}]));
+    assert.equal(JSON.stringify(call.data.selected),JSON.stringify([{key:'group-USACALLAX',preserve:true}]));
     assert.equal(JSON.stringify(call.data.preview_tokens),JSON.stringify(['token-1']));
     assert.equal(call.data.product_group_id,'2'); assert.equal(call.data.client_menu_id,'2402');
+    assert.match(p.confirmations[0],/已经导入（商品 #7）/);
     assert.equal(p.get('import').disabled,true); assert.match(p.get('message').textContent,/保留已有商品/);
+  });
+  await test('C03A cross-tag merge retains the one legacy product found by a later query',async()=>{
+    const p=page('complete');await flush();
+    p.behavior.tags=[{code:'NONE',name:'普通'},{code:'Premium',name:'精品'}];
+    p.behavior.existingOnlyOnTag='Premium';p.get('server').value='7';p.get('city').value='USACALLAX';
+    p.get('isp').value='2';p.get('tag').value='';p.get('group').value='2';p.get('menu').value='2402';
+    await p.get('preview').listeners.click();
+    const row=p.get('rows').children[0];assert.equal(row.children[1].children[0].disabled,true);
+    assert.match(row.children[1].children[1].textContent,/已导入/);
+    row.children[0].children[0].checked=true;row.children[0].children[0].listeners.change();
+    await p.get('import').listeners.click();
+    const call=p.calls.find(c=>c.url.endsWith('/import'));
+    assert.equal(JSON.stringify(call.data.preview_tokens),JSON.stringify(['token-1','token-2']));
+    assert.equal(JSON.stringify(call.data.selected),JSON.stringify([{key:'group-USACALLAX',preserve:true}]));
   });
   await test('C04 cancelled confirmation makes no import request and unlocks form',async()=>{
     const p=page('complete',false); await preview(p); await p.get('import').listeners.click();
@@ -85,7 +107,7 @@ async function preview(p) {
     assert.equal(calls.length,1); assert.equal(calls.every(c=>!!c.data.countryCode&&!c.data.cityCode),true);
     assert.equal(calls.some(c=>Object.hasOwn(c.data,'businessType')),false);
     assert.equal(p.get('rows').children.length,1);assert.match(p.get('message').textContent,/查询完成 1\/1/);
-    assert.match(p.get('rows').children[0].children[2].textContent,/美国-洛杉矶/);
+    assert.match(p.get('rows').children[0].children[2].children[0].textContent,/原生.*可用 999/);
   });
   await test('C07 failure marks incomplete results and prevents import',async()=>{
     const p=page('complete',true,1);await flush();p.get('server').value='7';p.get('country').value='USA';p.get('isp').value='2';p.get('tag').value='NONE';
@@ -131,7 +153,7 @@ async function preview(p) {
     assert.deepEqual(p.get('country').children.map(n=>n.value),['','USA']);
     assert.deepEqual(p.get('city').children.map(n=>n.value),['','USACALLAX']);
     assert.equal(p.get('rows').children.length,1);
-    assert.doesNotMatch(p.get('rows').children[0].children[2].textContent,/波士顿|加拿大/);
+    assert.doesNotMatch(p.get('rows').children[0].children[2].children[0].textContent,/波士顿|加拿大/);
     assert.match(p.get('city').children[1].textContent,/美国-洛杉矶/);
   });
   await test('C15 changing inventory scope clears old saleable filters and prevents stale imports',async()=>{
@@ -177,15 +199,53 @@ async function preview(p) {
     assert.equal(calls.length,2);assert.equal(new Set(calls.map(c=>c.data.countryCode+':'+c.data.ispType+':'+c.data.tag)).size,2);
     assert.equal(calls.some(c=>Object.hasOwn(c.data,'businessType')),false);
   });
-  await test('C22 new import sends no browser price, keeps custom name, shows upstream price and links to native configuration',async()=>{
+  await test('C22 new import sends the reviewed sale price, keeps custom name and shows upstream price',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
-    const row=p.get('rows').children[0];assert.equal(row.children.length,5);
+    const row=p.get('rows').children[0];assert.equal(row.children.length,6);
     assert.match(row.children[4].textContent,/CNY 35\.00.*30 天/);
+    assert.equal(row.children[5].children[0].value,'35.00');
     row.children[1].children[0].value='我的纽约线路';
     await p.get('import').listeners.click();
     const selected=p.calls.find(c=>c.url.endsWith('/import')).data.selected[0];
-    assert.equal(selected.name,'我的纽约线路');assert.equal(Object.hasOwn(selected,'prices'),false);
+    assert.equal(selected.name,'我的纽约线路');assert.equal(selected.pricing_mode,'profit_percent');assert.equal(selected.pricing_value,'0.00');assert.equal(Object.hasOwn(selected,'prices'),false);
     assert.equal(p.get('imported-products').children[0].children[0].href,'/test_admin/product_detail.htm?id=7');
+  });
+  await test('C22A profit percentage calculates every selected sale price and import sends it',async()=>{
+    const p=page('complete');p.behavior.newResource=true;await preview(p);
+    p.get('profit-mode').checked=true;p.get('fixed-mode').checked=false;p.get('profit-percent').value='20';
+    await p.get('apply-pricing').listeners.click();
+    assert.equal(p.get('rows').children[0].children[5].children[0].value,'42.00');
+    assert.match(p.get('pricing-summary').textContent,/20\.00%.*统一售价/);
+    await p.get('import').listeners.click();
+    const selected=p.calls.find(c=>c.url.endsWith('/import')).data.selected[0];
+    assert.equal(selected.pricing_mode,'profit_percent');assert.equal(selected.pricing_value,'20.00');
+  });
+  await test('C22B fixed price applies to selected new products and below-upstream prices are blocked',async()=>{
+    const p=page('complete');p.behavior.newResource=true;await preview(p);
+    p.get('profit-mode').checked=false;p.get('fixed-mode').checked=true;p.get('fixed-price').value='50';
+    await p.get('apply-pricing').listeners.click();
+    assert.equal(p.get('rows').children[0].children[5].children[0].value,'50.00');
+    p.get('fixed-price').value='34.99';await p.get('apply-pricing').listeners.click();
+    assert.match(p.get('message').textContent,/固定价格不得低于/);
+    assert.equal(p.get('rows').children[0].children[5].children[0].value,'50.00');
+    p.get('fixed-price').value='50';await p.get('apply-pricing').listeners.click();
+    await p.get('import').listeners.click();
+    assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_mode,'fixed');
+    assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_value,'50.00');
+  });
+  await test('C22C handwritten row price is used and cannot fall below upstream price',async()=>{
+    const p=page('complete');p.behavior.newResource=true;await preview(p);
+    const price=p.get('rows').children[0].children[5].children[0];
+    price.value='48.88';price.listeners.input();
+    await p.get('import').listeners.click();
+    assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_mode,'fixed');
+    assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_value,'48.88');
+    const q=page('complete');q.behavior.newResource=true;await preview(q);
+    q.get('rows').children[0].children[5].children[0].value='34.99';
+    const before=q.calls.filter(c=>c.url.endsWith('/import')).length;
+    await q.get('import').listeners.click();
+    assert.equal(q.calls.filter(c=>c.url.endsWith('/import')).length,before);
+    assert.match(q.get('message').textContent,/销售价格不得低于上游价格/);
   });
   await test('C23 selected city sends exactly one city-scoped query and stays selected',async()=>{
     const p=page('complete');await preview(p);
@@ -205,7 +265,7 @@ async function preview(p) {
     const calls=p.calls.filter(c=>c.url.endsWith('/preview'));
     assert.equal(calls.length,2);assert.equal(calls[1].data.countryCode,'CAN');
     assert.equal(Object.hasOwn(calls[1].data,'cityCode'),false);
-    assert.match(p.get('rows').children[0].children[2].textContent,/加拿大-多伦多/);
+    assert.match(p.get('rows').children[0].children[2].children[0].textContent,/原生.*可用 999/);
   });
   await test('C25 mismatched or removed geography blocks inventory instead of broadening scope',async()=>{
     for (const [country,city] of [['CAN','USACALLAX'],['REMOVED',''],['','REMOVED']]) {
@@ -219,13 +279,13 @@ async function preview(p) {
   await test('C26 select-all toggles every visible resource and reports selection count',async()=>{
     const p=page('complete');await flush();p.get('server').value='7';p.get('country').value='USA';p.get('isp').value='';p.get('tag').value='NONE';
     await p.get('preview').listeners.click();
-    assert.equal(p.get('rows').children.length,2);assert.equal(p.get('select-all').disabled,false);
+    assert.equal(p.get('rows').children.length,1);assert.equal(p.get('select-all').disabled,false);
     p.get('select-all').checked=true;p.get('select-all').listeners.change();
     assert.equal(p.get('rows').children.every(row=>row.children[0].children[0].checked),true);
-    assert.match(p.get('selection-summary').textContent,/已选 2\/2/);
+    assert.match(p.get('selection-summary').textContent,/已选 1\/1/);
     p.get('select-all').checked=false;p.get('select-all').listeners.change();
     assert.equal(p.get('rows').children.some(row=>row.children[0].children[0].checked),false);
-    assert.match(p.get('selection-summary').textContent,/已选 0\/2/);
+    assert.match(p.get('selection-summary').textContent,/已选 0\/1/);
   });
   await test('C27 individual changes set mixed state, then geography clears all selection',async()=>{
     const p=page('complete');p.behavior.rowCount=3;await preview(p);
@@ -250,10 +310,9 @@ async function preview(p) {
     const p=page('complete',true,2);await flush();
     assert.equal(p.get('select-all').disabled,true);
     p.get('server').value='7';p.get('country').value='USA';p.get('isp').value='';p.get('tag').value='NONE';
-    await p.get('preview').listeners.click();assert.equal(p.get('rows').children.length,1);
+    await p.get('preview').listeners.click();assert.equal(p.get('rows').children.length,0);
     p.get('select-all').checked=true;p.get('select-all').listeners.change();
     assert.equal(p.get('select-all').disabled,true);assert.equal(p.get('select-all').checked,false);
-    assert.equal(!!p.get('rows').children[0].children[0].children[0].checked,false);
   });
   await test('C30 selecting over 100 never imports; reducing to 100 enables import',async()=>{
     const p=page('complete');p.behavior.rowCount=101;await preview(p);
@@ -269,7 +328,7 @@ async function preview(p) {
     assert.equal(cell.children[0].value,p.behavior.localName);assert.equal(cell.children[0].disabled,true);
     assert.equal(cell.children[1].textContent,'已导入，保留自定义名称');
     await p.get('import').listeners.click();
-    assert.equal(JSON.stringify(p.calls.find(c=>c.url.endsWith('/import')).data.selected),JSON.stringify([{key:'key-1',preserve:true}]));
+    assert.equal(JSON.stringify(p.calls.find(c=>c.url.endsWith('/import')).data.selected),JSON.stringify([{key:'group-USACALLAX',preserve:true}]));
   });
   await test('C32 new resources keep editable upstream names',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
@@ -334,6 +393,14 @@ async function preview(p) {
     assert.deepEqual(p.get('country').children.map(n=>n.value),['']);
     assert.equal(p.get('country').disabled,true);assert.equal(p.get('rows').children.length,0);
     assert.equal(p.calls.some(c=>c.url.endsWith('/preview')),false);assert.equal(p.get('fields').disabled,false);
+  });
+  await test('C40 Axios response rejection displays the server message instead of undefined',async()=>{
+    const p=page('complete');await flush();p.behavior.responseFailure={status:400,msg:'上游连接超时，请重新查询'};
+    p.get('server').value='7';p.get('country').value='USA';p.get('isp').value='2';p.get('tag').value='NONE';
+    await p.get('preview').listeners.click();
+    assert.match(p.get('message').textContent,/上游连接超时，请重新查询/);
+    assert.doesNotMatch(p.get('message').textContent,/undefined/);
+    assert.equal(p.get('import').disabled,true);
   });
   console.log('CATALOG UI RESULT passed='+passed+' failed=0');
 })().catch(e=>{console.error(e);process.exitCode=1;});

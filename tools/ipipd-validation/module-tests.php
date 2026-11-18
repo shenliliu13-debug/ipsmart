@@ -38,7 +38,14 @@ class MemoryRepository implements CatalogRepository
     }
     public function findMapping($key) {
         $row=$this->mappings[$key] ?? null;
-        if ($row) { $row['product_name']=$this->products[$row['product_id']]['name'] ?? null; }
+        if ($row && !isset($this->products[$row['product_id']])) {
+            unset($this->mappings[$key]);
+            return null;
+        }
+        if ($row) {
+            $row['product_name']=$this->products[$row['product_id']]['name'] ?? null;
+            $row['product_price']=$this->products[$row['product_id']]['sale_price'] ?? null;
+        }
         return $row;
     }
     public function createProduct(array $item)
@@ -47,6 +54,14 @@ class MemoryRepository implements CatalogRepository
         $id=$this->nextId++; $this->products[$id]=$item; return $id;
     }
     public function saveMapping(array $mapping) { $this->mappings[$mapping['resource_key']]=$mapping; }
+    public function migrateMapping($sourceKey,array $mapping)
+    {
+        if(!isset($this->mappings[$sourceKey])||(int)$this->mappings[$sourceKey]['product_id']!==(int)$mapping['product_id']) {
+            throw new \DomainException('old mapping changed');
+        }
+        unset($this->mappings[$sourceKey]);
+        $this->mappings[$mapping['resource_key']]=$mapping;
+    }
     public function completePreview($hash,array $result) { $this->previews[$hash]['result']=$result; }
 }
 function eq($actual,$expected,$message='') {
@@ -119,9 +134,107 @@ function run($test)
     });
     $test('M35: merged previews import atomically and replay without duplicate products',function () {
         list($service,$repo,$api,$clock)=fixture();$a=$service->preview(query());$b=$service->preview(array_merge(query(),['tag'=>'Premium']));
-        $token=$service->mergePreviews([$a['preview_token'],$b['preview_token']]);$selected=array_merge(selection($a),selection($b));
-        $result=$service->import($token,2,$selected,2402);eq(count($result['items']),2);eq($repo->createCalls,2);
-        $clock->now+=601;eq($service->mergePreviews([$b['preview_token'],$a['preview_token']]),$token);eq($service->import($token,2,$selected,2402),$result);eq($repo->createCalls,2);
+        $token=$service->mergePreviews([$a['preview_token'],$b['preview_token']]);$selected=selection($a);
+        $result=$service->import($token,2,$selected,2402);eq(count($result['items']),1);eq($result['items'][0]['variant_count'],2);eq($repo->createCalls,1);
+        eq(count($repo->products[100]['resource']['variants']),2);
+        $clock->now+=601;eq($service->mergePreviews([$b['preview_token'],$a['preview_token']]),$token);eq($service->import($token,2,$selected,2402),$result);eq($repo->createCalls,1);
+    });
+    $test('M44: city group uses highest route cost for one profit or fixed price',function () {
+        $variants=[
+            ['key'=>str_repeat('a',64),'businessType'=>'line','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>18],
+            ['key'=>str_repeat('b',64),'businessType'=>'line','ispType'=>2,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>3074],
+            ['key'=>str_repeat('c',64),'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','available_count'=>1595],
+        ];
+        $profit=\server\ipipd\lib\ProductGroup::price('profit_percent','100',$variants);
+        eq($profit['cost_basis'],'10.00');eq($profit['sale_price'],'20.00');
+        rejects(function()use($variants){\server\ipipd\lib\ProductGroup::price('fixed','9.99',$variants);},'固定价格');
+        eq(\server\ipipd\lib\ProductGroup::price('fixed','10.00',$variants)['sale_price'],'10.00');
+    });
+    $test('M45: historical route keys remain stable after city grouping',function () {
+        $legacy=hash('sha256',json_encode([5,'USANYSNYC','line',2,'NONE']));
+        eq(\server\ipipd\lib\ProductGroup::variantKey(5,'USA','USANYSNYC','line',2,'NONE'),$legacy);
+        eq(\server\ipipd\lib\ProductGroup::key(5,'USA','USANYSNYC')!==\server\ipipd\lib\ProductGroup::key(5,'CAN','USANYSNYC'),true);
+    });
+    $test('M46: single live legacy route is upgraded into one city group without a duplicate product',function () {
+        list($service,$repo)=fixture();$p=$service->preview(query());$row=$p['rows'][0];
+        $legacyKey=$row['variants'][0]['key'];
+        $repo->products[88]=['name'=>'旧版单线路商品','sale_price'=>'35.00'];
+        $repo->mappings[$legacyKey]=['resource_key'=>$legacyKey,'server_id'=>5,'product_id'=>88,
+            'resource'=>$row['resource']+['businessType'=>$row['variants'][0]['businessType'],'ispType'=>2,'tag'=>'NONE'],
+            'prices'=>[30=>'35.00'],'available_count'=>20];
+        $again=$service->preview(query());eq($again['rows'][0]['existing_product_id'],88);
+        eq($again['rows'][0]['legacy_migration'],true);
+        $result=$service->import($again['preview_token'],2,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
+        eq($result['items'][0]['action'],'migrated_preserved');eq($repo->createCalls,0);
+        eq(isset($repo->mappings[$again['rows'][0]['key']]),true);eq(isset($repo->mappings[$legacyKey]),false);
+        eq($repo->mappings[$again['rows'][0]['key']]['resource']['pricing']['mode'],'fixed');
+        eq($repo->mappings[$again['rows'][0]['key']]['resource']['pricing']['sale_price'],'35.00');
+    });
+    $test('M46A: underpriced legacy product is not migrated into a group',function () {
+        list($service,$repo)=fixture();$p=$service->preview(query());$row=$p['rows'][0];
+        $legacyKey=$row['variants'][0]['key'];
+        $repo->products[88]=['name'=>'旧版低价商品','sale_price'=>'34.99'];
+        $repo->mappings[$legacyKey]=['resource_key'=>$legacyKey,'server_id'=>5,'product_id'=>88,
+            'resource'=>$row['resource']+['businessType'=>$row['variants'][0]['businessType'],'ispType'=>2,'tag'=>'NONE'],
+            'prices'=>[30=>'35.00'],'available_count'=>20];
+        $again=$service->preview(query());
+        rejects(function()use($service,$again){
+            $service->import($again['preview_token'],2,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
+        },'低于城市组最高成本');
+        eq(isset($repo->mappings[$legacyKey]),true);
+        eq(isset($repo->mappings[$again['rows'][0]['key']]),false);
+        eq($repo->products[88]['sale_price'],'34.99');
+    });
+    $test('M46B: multiple live legacy route products block unsafe automatic merging',function () {
+        $r=rows();$second=$r[0];$second['businessType']='tiktok';$r[]=$second;
+        list($service,$repo)=fixture($r);$p=$service->preview(query());$row=$p['rows'][0];
+        $repo->products[88]=['name'=>'旧一','sale_price'=>'35.00'];
+        $repo->products[89]=['name'=>'旧二','sale_price'=>'35.00'];
+        foreach([[88,$row['variants'][0]],[89,$row['variants'][1]]] as $legacy) {
+            $key=$legacy[1]['key'];
+            $repo->mappings[$key]=['resource_key'=>$key,'server_id'=>5,'product_id'=>$legacy[0],
+                'resource'=>$row['resource'],'prices'=>[30=>'35.00'],'available_count'=>20];
+        }
+        rejects(function()use($service){$service->preview(query());},'多个旧版');
+        eq($repo->createCalls,0);
+    });
+    $test('M46C: cross-query preview carries one legacy product into the merged city group',function () {
+        list($service,$repo)=fixture();
+        $normal=$service->preview(query());
+        $premium=$service->preview(array_merge(query(),['tag'=>'Premium']));
+        $premiumRow=$premium['rows'][0];$legacyKey=$premiumRow['variants'][0]['key'];
+        $repo->products[88]=['name'=>'旧版跨查询商品','sale_price'=>'35.00'];
+        $repo->mappings[$legacyKey]=['resource_key'=>$legacyKey,'server_id'=>5,'product_id'=>88,
+            'resource'=>$premiumRow['resource']+['businessType'=>$premiumRow['variants'][0]['businessType'],'ispType'=>2,'tag'=>'Premium'],
+            'prices'=>[30=>'35.00'],'available_count'=>20];
+        $premium=$service->preview(array_merge(query(),['tag'=>'Premium']));
+        $token=$service->mergePreviews([$normal['preview_token'],$premium['preview_token']]);
+        $merged=$repo->previews[hash('sha256',$token)]['payload']['rows'][0];
+        eq((int)$merged['existing_product_id'],88);
+        eq($merged['legacy_migration'],true);
+        eq(count($merged['variants']),2);
+        $result=$service->import($token,2,[['key'=>$merged['key'],'preserve'=>true]]);
+        eq($result['items'][0]['action'],'migrated_preserved');
+        eq($result['items'][0]['variant_count'],2);
+        eq($repo->createCalls,0);
+    });
+    $test('M47: purchase cost follows the selected grouped variant, not another route',function () {
+        $selected=str_repeat('c',64);
+        $mapping=['resource'=>json_encode(['countryCode'=>'USA','cityCode'=>'USANYSNYC','variants'=>[
+            ['key'=>str_repeat('a',64),'businessType'=>'line','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>18],
+            ['key'=>$selected,'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','available_count'=>1595],
+        ]])];
+        eq(\server\ipipd\logic\PurchasePricePolicy::costForOrder($mapping,30,'20.00',$selected),'8.00');
+        rejects(function()use($mapping){\server\ipipd\logic\PurchasePricePolicy::costForOrder($mapping,30,'20.00',str_repeat('d',64));},'成本缺失');
+    });
+    $test('M48: exact grouped variant lookup keeps business, ISP and tag identity',function () {
+        $resource=['countryCode'=>'USA','cityCode'=>'USANYSNYC','businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED'];
+        $client=new LineFixtureClient([[
+            'id'=>'recommended-line','countryCode'=>'USA','cityCode'=>'USANYSNYC','businessTypeCode'=>'twitter',
+            'ispType'=>2,'tag'=>'RECOMMENDED','quantity'=>9,'active'=>true,'cidrs'=>[],
+        ]]);
+        $options=\server\ipipd\lib\LineOptions::forVariant($client,$resource);
+        eq(count($options),1);eq($options[0]['tag'],'RECOMMENDED');eq($options[0]['available_count'],9);
     });
     $test('M36: merge rejects cross-account, expired, duplicate, fabricated or too many previews',function () {
         list($service,$repo,$api,$clock)=fixture();$a=$service->preview(query());$b=$service->preview(array_merge(query(),['tag'=>'Premium']));
@@ -139,6 +252,21 @@ function run($test)
         eq($service->import($p['preview_token'],2,selection($p),2400),$first);
         rejects(function () use ($service,$p) { $service->import($p['preview_token'],2,selection($p),2401); });
         eq($repo->createCalls,1);
+    });
+    $test('M43: deleted local product is treated as unimported and can be imported again',function () {
+        list($service,$repo)=fixture();
+        $first=$service->preview(query());
+        $row=$first['rows'][0];
+        $repo->mappings[$row['key']]=[
+            'resource_key'=>$row['key'],'server_id'=>5,'product_id'=>999,
+            'resource'=>$row['resource'],'prices'=>[30=>'35.00'],'available_count'=>20
+        ];
+        $again=$service->preview(query());
+        eq($again['rows'][0]['existing_product_id'],null);
+        eq(isset($repo->mappings[$row['key']]),false);
+        $result=$service->import($again['preview_token'],2,selection($again));
+        eq($result['items'][0]['action'],'created_published');
+        eq($repo->mappings[$row['key']]['product_id'],$result['items'][0]['product_id']);
     });
     $test('M32: menu compatibility excludes ordinary or unrelated navigation',function () {
         $m=['type'=>'home','menu_type'=>'module','module'=>'ipipd','is_cross_module'=>1];
@@ -335,7 +463,7 @@ function run($test)
     });
     $test('M26: every lifecycle and cart entry is explicitly closed in v0.1',function () {
         $module=new \server\ipipd\Ipipd();
-        foreach (['cartCalculatePrice','createAccount','renew','afterSettle','changePackage','changeProduct','suspendAccount','unsuspendAccount','terminateAccount','durationPrice'] as $method) {
+        foreach (['cartCalculatePrice','createAccount','renew','changePackage','changeProduct','suspendAccount','unsuspendAccount','terminateAccount','durationPrice'] as $method) {
             eq($module->$method([])['status'],400,$method);
         }
     });

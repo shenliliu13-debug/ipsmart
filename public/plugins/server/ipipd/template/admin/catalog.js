@@ -10,7 +10,7 @@
   if (!root || root.dataset.initialized) return;
   root.dataset.initialized = '1';
   const element = name => root.querySelector('#ipipd-' + name);
-  const state = { token: '', serverId: '', rows: [] };
+  const state = { token: '', serverId: '', currency: 'CNY', rows: [] };
   let directory = null, directoryServer = '', directoryRequest = 0, stopped = false, previewRequest = 0, operation = 0;
   let directoryCities = [], inventoryLocations = { countries: [], cities: [] }, resultScope = '';
   let mappedProducts = [];
@@ -19,20 +19,78 @@
     for (const p of mappedProducts.filter(p => String(p.server_id) === element('server').value)) option(element('existing-products'), p.product_id, '#' + p.product_id + ' ' + p.name);
   };
   const message = text => { element('message').textContent = text; };
+  const errorMessage = error => {
+    // IDCsmart's Axios wrapper rejects with the complete response object, so
+    // the business error is in data.msg rather than error.message.
+    const payload = (error && error.data) || (error && error.response && error.response.data);
+    if (payload && typeof payload.msg === 'string' && payload.msg.trim()) return payload.msg.trim();
+    if (error && typeof error.message === 'string' && error.message.trim()) return error.message.trim();
+    return '请求未完成，请重新检查输入后重试';
+  };
+  const formatMoney = value => {
+    if (String(value === undefined || value === null ? '' : value).trim() === '') throw new Error('价格尚未读取');
+    const number = Number(value);
+    if (!Number.isFinite(number)) throw new Error('价格格式异常');
+    return (Math.round((number + Number.EPSILON) * 100) / 100).toFixed(2);
+  };
+  const parsePrice = (value, label) => {
+    const raw = String(value === undefined || value === null ? '' : value).trim();
+    if (!/^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$/.test(raw)) throw new Error(label + '需填写大于 0 且最多两位小数的金额');
+    const number = Number(raw);
+    if (!Number.isFinite(number) || number <= 0 || number > 999999.99) throw new Error(label + '需在 0.01–999999.99 之间');
+    return { number, text: number.toFixed(2) };
+  };
+  const selectedNewRows = () => state.rows.filter(row => !row.tr.hidden && row.checkbox.checked && !row.preserve);
+  const applySelectedPricing = () => {
+    const rows = selectedNewRows();
+    if (!rows.length) throw new Error('请先勾选本次要导入的新商品');
+    const values = [];
+    if (element('profit-mode').checked) {
+      const raw = String(element('profit-percent').value || '').trim();
+      if (!/^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$/.test(raw)) throw new Error('利润比例需填写 0 或最多两位小数的正数');
+      const percent = Number(raw);
+      if (!Number.isFinite(percent) || percent < 0 || percent > 999999) throw new Error('利润比例需在 0–999999% 之间');
+      for (const row of rows) {
+        const upstream = parsePrice(row.upstreamPrice, '上游价格');
+        const sale = Math.round((upstream.number * (1 + percent / 100) + Number.EPSILON) * 100) / 100;
+        if (!Number.isFinite(sale) || sale > 999999.99) throw new Error('按利润比例计算后的销售价超出允许范围');
+        values.push([row, sale.toFixed(2), percent.toFixed(2)]);
+      }
+      for (const [row, sale, value] of values) {
+        row.price.value = sale; row.pricingMode = 'profit_percent'; row.pricingValue = value;
+      }
+      element('pricing-summary').textContent = '已按组内最高成本加 ' + percent.toFixed(2) + '% 设置 ' + rows.length + ' 个新商品组的统一售价。';
+      return;
+    }
+    const fixed = parsePrice(element('fixed-price').value, '固定价格');
+    for (const row of rows) {
+      const upstream = parsePrice(row.upstreamPrice, '上游价格');
+      if (fixed.number < upstream.number) throw new Error('固定价格不得低于已选商品的上游价格');
+      values.push(row);
+    }
+    for (const row of values) {
+      row.price.value = fixed.text; row.pricingMode = 'fixed'; row.pricingValue = fixed.text;
+    }
+    element('pricing-summary').textContent = '已将 ' + rows.length + ' 个新商品组的统一售价设置为 ' + state.currency + ' ' + fixed.text + '。';
+  };
   const updateSelectAll = () => {
     const master = element('select-all');
     const candidates = state.rows.filter(row => !row.tr.hidden && !row.checkbox.disabled);
     const selected = candidates.filter(row => row.checkbox.checked).length;
+    const selectedNew = selectedNewRows().length;
     master.disabled = !state.token || !candidates.length;
     master.checked = !!candidates.length && selected === candidates.length;
     master.indeterminate = selected > 0 && selected < candidates.length;
     element('selection-summary').textContent = candidates.length ? '已选 ' + selected + '/' + candidates.length + ' 项' +
       (selected > 100 ? '；每批最多 100 项，请取消部分勾选后导入。' : '；每批最多导入 100 项。') : '';
+    element('apply-pricing').disabled = !state.token || !selectedNew;
     element('import').disabled = !state.token || !selected || selected > 100;
   };
   const invalidate = (clearLocations = false) => {
     previewRequest++;
     state.token = ''; state.rows = []; element('rows').replaceChildren(); element('import').disabled = true;
+    element('apply-pricing').disabled = true;
+    element('pricing-summary').textContent = '尚未应用批量计价；新商品默认使用表中“销售价格”。';
     if (clearLocations) { clearInventoryFilters(); element('directory-summary').textContent = '等待当前接口的可用地区摘要。'; }
     updateSelectAll();
   };
@@ -46,7 +104,7 @@
     const current = ++operation;
     element('fields').disabled = true;
     try { await action(); }
-    catch (error) { if (current === operation) message((error && error.data && error.data.msg) || (error && error.message) || '操作失败，请重新检查输入'); }
+    catch (error) { if (current === operation) message(errorMessage(error)); }
     finally { if (current === operation) element('fields').disabled = false; }
   };
   const option = (parent, value, label) => {
@@ -112,6 +170,15 @@
   };
   const renderRows = (rows, token, expires) => {
     for (const row of rows) {
+      const variants = Array.isArray(row.variants) && row.variants.length ? row.variants : [{
+        key: row.key,
+        businessType: row.resource.businessType,
+        ispType: row.resource.ispType,
+        tag: row.resource.tag,
+        available_count: row.available_count,
+        upstream_price: row.upstream_price,
+        currency: row.currency
+      }];
       if (!Number.isInteger(row.available_count) || row.available_count <= 0 || row.active === false) continue;
       const tr = document.createElement('tr');
       const cell = text => { const td = document.createElement('td'); if (text !== undefined) td.textContent = text; tr.appendChild(td); return td; };
@@ -133,18 +200,52 @@
         const note = document.createElement('small'); note.className = 'ipipd-name-note';
         note.textContent = '已导入，保留自定义名称'; nameCell.appendChild(note);
       }
-      const tag = directory && directory.tags.find(t => t.code === row.resource.tag);
-      const resourceCell = cell([placeName, row.resource.ispType === 2 ? '原生' : '广播', tag ? tag.name : row.resource.tag].join(' / '));
-      resourceCell.setAttribute('title', [row.resource.countryCode,row.resource.cityCode,row.resource.businessType,row.resource.ispType,row.resource.tag].join(' / '));
+      const resourceCell = cell();
+      for (const variant of variants) {
+        const tag = directory && directory.tags.find(t => t.code === variant.tag);
+        const line = document.createElement('span');
+        line.className = 'ipipd-group-variant';
+        line.textContent = [
+          Number(variant.ispType) === 2 ? '原生' : Number(variant.ispType) === 1 ? '广播' : '未知',
+          tag ? tag.name : (variant.tag || variant.businessType),
+          '可用 ' + variant.available_count
+        ].join(' / ');
+        resourceCell.appendChild(line);
+      }
+      resourceCell.setAttribute('title', variants.map(variant => [row.resource.countryCode,row.resource.cityCode,variant.businessType,variant.ispType,variant.tag].join(' / ')).join('\n'));
       cell(String(row.available_count));
-      const upstreamPrice = !row.existing_product_id && row.upstream_price && row.currency
-        ? '上游价 ' + row.currency + ' ' + row.upstream_price + ' / 30 天；导入后隐藏'
-        : '未导入；等待上游价格';
-      const productCell = cell(row.existing_product_id ? '' : upstreamPrice);
-      if (row.existing_product_id) pricingLink(productCell, row.existing_product_id, '#' + row.existing_product_id + ' 商品基本信息 / 定价');
-      element('rows').appendChild(tr); state.rows.push({ key: row.key, checkbox, name, preserve, token, expires, tr,
+      const upstreamText = row.upstream_price ? formatMoney(row.upstream_price) : '';
+      const rowCurrency = row.currency || state.currency;
+      cell(row.existing_product_id ? '—' : rowCurrency + ' ' + upstreamText + ' / 30 天');
+      let price = null;
+      const priceCell = cell();
+      if (row.existing_product_id) {
+        pricingLink(priceCell, row.existing_product_id, '#' + row.existing_product_id + ' 已导入，保留原价');
+      } else {
+        price = document.createElement('input');
+        price.type = 'number'; price.min = upstreamText || '0.01'; price.max = '999999.99'; price.step = '0.01';
+        price.className = 'ipipd-price-input'; price.value = upstreamText;
+        price.setAttribute('aria-label', '销售价格');
+        price.addEventListener('input', () => {
+          const current = state.rows.find(item => item.key === row.key);
+          if (current) { current.pricingMode = 'fixed'; current.pricingValue = price.value; }
+          element('pricing-summary').textContent = '已手工调整该商品组统一售价；确认导入时以本表最终价格为准。';
+        });
+        priceCell.appendChild(price);
+        const note = document.createElement('small'); note.className = 'ipipd-price-note'; note.textContent = '导入后直接上架';
+        priceCell.appendChild(note);
+      }
+      const tokens = Array.isArray(row.preview_tokens) ? row.preview_tokens.slice() : (token ? [token] : []);
+      const rowExpires = row.expires_at || expires;
+      element('rows').appendChild(tr); state.rows.push({ key: row.key, checkbox, name, preserve, productId: row.existing_product_id, tokens, token: tokens[0] || '', expires: rowExpires, tr,
         countryCode: row.resource.countryCode, cityCode: row.resource.cityCode, countryName, cityName,
-        query: { cityCode: row.resource.cityCode, ispType: row.resource.ispType, tag: row.resource.tag, businessType: row.resource.businessType } });
+        upstreamPrice: upstreamText, currency: rowCurrency, price,
+        variants: variants.map(variant => ({
+          key: variant.key, businessType: variant.businessType, ispType: variant.ispType, tag: variant.tag,
+          availableCount: variant.available_count, upstreamPrice: formatMoney(variant.upstream_price),
+          query: { cityCode: row.resource.cityCode, ispType: variant.ispType, tag: variant.tag, businessType: variant.businessType }
+        })),
+        pricingMode: 'profit_percent', pricingValue: '0.00' });
     }
     updateSelectAll();
   };
@@ -154,6 +255,7 @@
     for (const row of state.rows) if (!row.tr.hidden && !row.checkbox.disabled) row.checkbox.checked = checked;
     updateSelectAll();
   });
+  element('apply-pricing').addEventListener('click', () => run(() => { applySelectedPricing(); }));
   element('country').addEventListener('input', () => { cities(); invalidate(); message('已选择国家，请点击查询并预览资源；尚未请求详细库存。'); });
   element('city').addEventListener('input', () => { invalidate(); message('已选择城市，请点击查询并预览资源；尚未请求详细库存。'); });
   const handleServerChange = () => {
@@ -211,13 +313,13 @@
     const scope = (selectedCityName ? selectedCityName.country_name + '-' + selectedCityName.name : (selectedCountryName ? selectedCountryName.name : '全部上游地区')) + '；' +
       (element('isp').value === '2' ? '原生' : element('isp').value === '1' ? '广播' : '全部线路') + '；' +
       (element('tag').value ? '标签 ' + element('tag').value : '全部标签') + '；不按业务类型展开';
-    let done = 0; const seen = new Set(); stopped = false; element('stop').hidden = false;
+    let done = 0; const seen = new Set(), collected = new Map(); stopped = false; element('stop').hidden = false;
     const fetchQuery = async query => {
         if (stopped) throw new Error('查询已停止（' + done + '/' + total + '）。当前仅为部分结果，不允许导入；可缩小筛选范围重新查询。');
-        message('正在查询 ' + (done + 1) + '/' + total + '；已找到 ' + state.rows.length + ' 项。范围：' + scope + '。可点击右下角停止。');
+        message('正在查询 ' + (done + 1) + '/' + total + '；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
         let data;
         try { data = await request('post', 'server/' + id + '/preview', query); }
-        catch (error) { throw new Error('查询未完成（' + done + '/' + total + '），不能导入部分结果。' + error.message); }
+        catch (error) { throw new Error('查询未完成（' + done + '/' + total + '），不能导入部分结果。' + errorMessage(error)); }
         done++;
         if (done < total) await new Promise(resolve => setTimeout(resolve, 200));
         return data;
@@ -228,15 +330,46 @@
         // the immutable preview for procurement; never enumerate business types.
         const data = await fetchQuery(Object.assign({}, geography, { ispType: isp, tag }));
         if (revision !== previewRequest || String(id) !== String(element('server').value)) return;
-        for (const row of data.rows) { if (seen.has(row.key)) throw new Error('上游返回重复资源，已停止汇总'); seen.add(row.key); }
-        if (seen.size > 10000) throw new Error('资源超过本页安全上限，未完成查询，请缩小范围');
-        renderRows(data.rows, data.preview_token, data.expires_at);
+        for (const row of data.rows) {
+          const variants = Array.isArray(row.variants) && row.variants.length ? row.variants : [{
+            key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
+            tag: row.resource.tag, available_count: row.available_count,
+            upstream_price: row.upstream_price, currency: row.currency
+          }];
+          let group = collected.get(row.key);
+          if (!group) {
+            group = {...row, variants: [], preview_tokens: [], expires_at: data.expires_at};
+            collected.set(row.key, group);
+          } else if (!group.existing_product_id && row.existing_product_id) {
+            group.existing_product_id = row.existing_product_id;
+            group.existing_product_name = row.existing_product_name || '';
+            group.legacy_migration = !!row.legacy_migration;
+            group.legacy_source_key = row.legacy_source_key || '';
+          } else if (group.existing_product_id && row.existing_product_id &&
+            String(group.existing_product_id) !== String(row.existing_product_id)) {
+            throw new Error('该城市有多个旧版分线路商品，已停止汇总，请先人工处理');
+          }
+          group.preview_tokens.push(data.preview_token);
+          group.expires_at = Math.min(group.expires_at, data.expires_at);
+          for (const variant of variants) {
+            if (seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
+            seen.add(variant.key); group.variants.push(variant);
+            group.available_count = Math.max(group.available_count || 0, variant.available_count);
+            const cost = Number(variant.upstream_price);
+            if (!Number.isFinite(cost) || cost < 0) throw new Error('上游线路价格格式异常，已停止汇总');
+            group.upstream_price = Math.max(Number(group.upstream_price) || 0, cost).toFixed(2);
+            if (group.currency && variant.currency && group.currency !== variant.currency) throw new Error('同一商品组的线路币种不一致');
+            group.currency = variant.currency || group.currency;
+          }
+        }
+        if (seen.size > 10000) throw new Error('线路超过本页安全上限，未完成查询，请缩小范围');
       }
       if (stopped) throw new Error('查询已停止，部分结果不能导入');
+      renderRows(Array.from(collected.values()));
       state.token = 'complete'; state.serverId = id; element('import').disabled = !state.rows.length;
       for (const row of state.rows) row.checkbox.disabled = false;
       updateSelectAll();
-      message('查询完成 ' + done + '/' + total + '，找到 ' + state.rows.length + ' 项有库存资源。范围：' + scope + '。未查询其他环境。库存不预留；过期的所选资源会在导入前重新核实。');
+      message('查询完成 ' + done + '/' + total + '，合并为 ' + state.rows.length + ' 个有库存商品组。范围：' + scope + '。未查询其他环境。库存不预留；过期的所选商品组会在导入前重新核实。');
     } finally { if (revision === previewRequest) element('stop').hidden = true; }
   }
   element('preview').addEventListener('click', () => run(queryInventory));
@@ -247,29 +380,57 @@
     const selectedRows = state.rows.filter(row => !row.tr.hidden && row.checkbox.checked);
     const selected = selectedRows.map(row => {
       if (row.preserve) return { key: row.key, preserve: true };
-      return { key: row.key, name: row.name.value.trim() };
+      const sale = parsePrice(row.price.value, '销售价格');
+      const upstream = parsePrice(row.upstreamPrice, '上游价格');
+      if (sale.number < upstream.number) throw new Error('销售价格不得低于上游价格：' + row.name.value.trim());
+      return { key: row.key, name: row.name.value.trim(), pricing_mode: row.pricingMode || 'fixed', pricing_value: row.pricingValue || sale.text };
     });
-    if (!selected.length || selected.length > 100) throw new Error('每批请选择 1–100 项资源');
-    if (!window.confirm('确认处理 ' + selected.length + ' 项资源并关联所选客户中心栏目？新商品隐藏并按预览上游价初始化 30 天售价，已有商品价格/分组不变。不会向 IPIPD 采购。')) return;
+    if (!selected.length || selected.length > 100) throw new Error('每批请选择 1–100 个商品组');
+    const existing = selectedRows.filter(row => row.preserve);
+    const confirmation = existing.length
+      ? '所选 ' + selected.length + ' 项中有 ' + existing.length + ' 项已经导入（商品 ' +
+        existing.map(row => '#' + row.productId).join('、') +
+        '）。是否确认继续？现有名称、价格、分组和上下架状态会保留，不会重复创建商品；新城市商品组按整组统一售价直接上架。'
+      : '确认将 ' + selected.length + ' 个城市商品组导入并直接上架，每个城市只创建一个商品，组内线路共用统一售价？';
+    if (!window.confirm(confirmation)) return;
     const refreshSelected = selectedRows.some(row => !row.expires || row.expires * 1000 <= Date.now() + 60000);
     for (const row of selectedRows) {
       if (refreshSelected) {
         message('正在重新核实所选过期资源的库存，不会下单…');
-        const fresh = await request('post', 'server/' + state.serverId + '/preview', row.query);
-        if (!fresh.rows.some(r => r.key === row.key)) throw new Error('所选资源已无库存或条件发生变化；未导入，请重新查询');
-        row.token = fresh.preview_token; row.expires = fresh.expires_at;
+        const freshVariants = new Map(), freshTokens = [];
+        let freshCurrency = '';
+        for (const variant of row.variants) {
+          const fresh = await request('post', 'server/' + state.serverId + '/preview', variant.query);
+          freshTokens.push(fresh.preview_token);
+          const freshRow = fresh.rows.find(item => item.key === row.key);
+          if (!freshRow) throw new Error('所选商品组已无库存或条件发生变化；未导入，请重新查询');
+          freshCurrency = freshRow.currency || freshCurrency;
+          for (const item of freshRow.variants || []) freshVariants.set(item.key, item);
+        }
+        for (const variant of row.variants) {
+          const freshVariant = freshVariants.get(variant.key);
+          if (!freshVariant || formatMoney(freshVariant.upstream_price) !== variant.upstreamPrice) {
+            throw new Error('上游线路已变化，请重新查询并确认统一售价；本次未导入');
+          }
+        }
+        if ((freshCurrency || state.currency) !== row.currency) throw new Error('上游币种已变化，请重新查询后再导入');
+        row.tokens = Array.from(new Set(freshTokens)); row.token = row.tokens[0];
       }
     }
+    const previewTokens = Array.from(new Set(selectedRows.flatMap(row => row.tokens && row.tokens.length ? row.tokens : [row.token]).filter(Boolean)));
     const data = await request('post', 'server/' + state.serverId + '/import', {
-      preview_tokens: Array.from(new Set(selectedRows.map(row => row.token))), product_group_id: element('group').value, client_menu_id: element('menu').value, selected
+      preview_tokens: previewTokens, product_group_id: element('group').value, client_menu_id: element('menu').value, selected
     });
     message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_published'
-      ? '已创建并上架商品，上游价 ' + item.currency + ' ' + item.price + ' / 30 天'
+      ? '已创建并上架商品，销售价 ' + item.currency + ' ' + item.price + ' / 30 天' +
+        (item.variant_count ? '，含 ' + item.variant_count + ' 条线路' : '') +
+        (item.upstream_price ? '（组内最高成本 ' + item.currency + ' ' + item.upstream_price + '）' : '')
+      : item.action === 'migrated_preserved' ? '已将旧版单线路商品升级为城市商品组，名称、售价、分组和上下架状态保持不变'
       : '保留已有商品')).join('\n'));
     element('imported-products').replaceChildren();
     for (const item of data.items) {
       const p = document.createElement('p');
-      pricingLink(p, item.product_id, '#' + item.product_id + ' → 前往商品基本信息设置价格');
+      pricingLink(p, item.product_id, '#' + item.product_id + ' → 前往商品管理');
       element('imported-products').appendChild(p);
     }
     invalidate();
@@ -278,6 +439,7 @@
   run(async () => {
     invalidate(true);
     const data = await request('get', 'options');
+    state.currency = data.currency_code || 'CNY'; element('currency-label').textContent = state.currency;
     for (const server of data.servers) option(element('server'), server.id, server.name + ' — ' + server.url);
     for (const group of data.groups) option(element('group'), group.id, (group.parent_name ? group.parent_name + ' / ' : '') + group.name + ' (#' + group.id + ')');
     for (const menu of data.client_menus || []) option(element('menu'), menu.id, menu.name + ' (#' + menu.id + ')');

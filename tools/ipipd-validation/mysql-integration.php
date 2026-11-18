@@ -54,7 +54,7 @@ namespace {
         throw new \RuntimeException('Expected operation to be rejected');
     }
     function selectDb($preview) {
-        return array_map(function ($row) { return ['key'=>$row['key'],'name'=>'Local fixture '.$row['resource']['cityCode']]; },$preview['rows']);
+        return array_map(function ($row) { return ['key'=>$row['key'],'name'=>'Local fixture '.$row['resource']['cityCode'],'sale_price'=>'42.00']; },$preview['rows']);
     }
     $worker=($argv[1] ?? '')==='--worker';
     $dbName=$worker ? ($argv[2] ?? '') : 'ipipd_validation_'.date('Ymd_His').'_'.bin2hex(random_bytes(3));
@@ -143,13 +143,19 @@ namespace {
         Schema::install();
         sameDb((int)Db::name('module_ipipd_preview')->count(),1,'DDL reinstall preserves preview');
     });
-    $test('D03: actual native model creates hidden upstream-priced stock nonautomatic product and notice link',function () use ($service,&$preview,&$result,$pdo,&$transportCalls) {
+    $test('D02A: sale price below upstream cost is rejected before creating a product',function () use ($service,&$preview) {
+        $selection=selectDb($preview); $selection[0]['sale_price']='34.99';
+        rejectedDb(function () use ($service,$preview,$selection) { $service->import($preview['preview_token'],2,$selection); });
+        sameDb((int)Db::name('product')->count(),0);
+        sameDb(Db::name('module_ipipd_preview')->where('token_hash',hash('sha256',$preview['preview_token']))->value('result'),null);
+    });
+    $test('D03: actual native model creates a published sale-priced stock nonautomatic product and notice link',function () use ($service,&$preview,&$result,$pdo,&$transportCalls) {
         $before=$transportCalls;
         $result=$service->import($preview['preview_token'],2,selectDb($preview));
         sameDb($transportCalls,$before,'import must never request upstream');
         $product=$pdo->query('SELECT * FROM fixture_product')->fetch(\PDO::FETCH_ASSOC);
         foreach (['hidden'=>0,'stock_control'=>1,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
-        sameDb($product['price'],'35.00'); sameDb($product['cycle'],'30 天');
+        sameDb($product['price'],'42.00'); sameDb($product['cycle'],'30 天');
         sameDb((int)Db::name('module_ipipd_product')->count(),1);
         sameDb(json_decode(Db::name('module_ipipd_product')->value('prices'),true),[30=>'35.00']);
         sameDb((int)Db::name('product_notice_group_product')->count(),1);
@@ -261,7 +267,124 @@ namespace {
         try { rejectedDb(function () use ($service,$query) { $service->preview($query); }); }
         finally { Db::name('product')->where('id',$id)->update(['rel_id'=>5]); }
     });
-    $test('D13: merged multi-query previews are atomic, hidden and idempotent in real MySQL',function () use ($service,$query,&$rows,$pdo) {
+    $test('D15: deleted native product leaves discovery usable and can be imported again',function () use ($service,$query,&$rows) {
+        $rows=[['countryCode'=>'USA','cityCode'=>'DELETED','businessType'=>'RESIDENTIAL','availableCount'=>2]];
+        $first=$service->preview($query);$row=$first['rows'][0];
+        Db::name('module_ipipd_product')->insert([
+            'resource_key'=>$row['key'],'server_id'=>5,'product_id'=>9000000,
+            'resource'=>json_encode($row['resource']),'prices'=>json_encode([30=>'35.00']),
+            'available_count'=>2,'create_time'=>time()
+        ]);
+        $again=$service->preview($query);
+        sameDb($again['rows'][0]['existing_product_id'],null);
+        $result=$service->import($again['preview_token'],2,selectDb($again));
+        sameDb($result['items'][0]['action'],'created_published');
+        sameDb((int)Db::name('module_ipipd_product')->where('resource_key',$row['key'])->value('product_id'),(int)$result['items'][0]['product_id']);
+    });
+    $test('D16: one legacy route mapping upgrades in place to a priced city group',function () use ($service,$query,&$rows,$repo) {
+        $rows=[['countryCode'=>'USA','cityCode'=>'OLDMIGRATE','businessType'=>'RESIDENTIAL','availableCount'=>2]];
+        $p=$service->preview($query);$row=$p['rows'][0];$variant=$row['variants'][0];
+        $item=$row;$item['product_group_id']=2;$item['server_id']=5;$item['currency']='CNY';
+        $item['sale_price']='42.00';$item['upstream_price']=$variant['upstream_price'];
+        $id=$repo->createProduct($item);
+        $nativeBefore=Db::name('product')->where('id',$id)->find();
+        Db::name('module_ipipd_product')->insert([
+            'resource_key'=>$variant['key'],'server_id'=>5,'product_id'=>$id,
+            'resource'=>json_encode(array_merge($row['resource'],[
+                'businessType'=>$variant['businessType'],'ispType'=>$variant['ispType'],'tag'=>$variant['tag'],
+            ])),
+            'prices'=>json_encode([30=>$variant['upstream_price']]),'available_count'=>2,'create_time'=>time(),
+        ]);
+        $productCount=(int)Db::name('product')->count();
+        $again=$service->preview($query);
+        sameDb($again['rows'][0]['legacy_migration'],true);
+        sameDb((int)$again['rows'][0]['existing_product_id'],(int)$id);
+        $result=$service->import($again['preview_token'],2,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
+        sameDb($result['items'][0]['action'],'migrated_preserved');
+        sameDb($result['items'][0]['price'],'42.00');
+        sameDb((int)Db::name('product')->count(),$productCount);
+        sameDb(Db::name('product')->where('id',$id)->find(),$nativeBefore);
+        sameDb(Db::name('module_ipipd_product')->where('resource_key',$variant['key'])->find(),null);
+        $mapping=Db::name('module_ipipd_product')->where('resource_key',$again['rows'][0]['key'])->find();
+        sameDb((int)$mapping['product_id'],(int)$id);
+        $resource=json_decode($mapping['resource'],true);
+        sameDb(count($resource['variants']),1);
+        sameDb($resource['pricing']['mode'],'fixed');
+        sameDb($resource['pricing']['sale_price'],'42.00');
+    });
+    $test('D17: legacy product priced below the group maximum cost is not migrated',function () use ($service,$query,&$rows,$repo) {
+        $rows=[['countryCode'=>'USA','cityCode'=>'OLDLOW','businessType'=>'RESIDENTIAL','availableCount'=>2]];
+        $p=$service->preview($query);$row=$p['rows'][0];$variant=$row['variants'][0];
+        $item=$row;$item['product_group_id']=2;$item['server_id']=5;$item['currency']='CNY';
+        $item['sale_price']='42.00';$item['upstream_price']=$variant['upstream_price'];
+        $id=$repo->createProduct($item);
+        Db::name('product')->where('id',$id)->update(['price'=>'34.99']);
+        Db::name('module_ipipd_product')->insert([
+            'resource_key'=>$variant['key'],'server_id'=>5,'product_id'=>$id,
+            'resource'=>json_encode(array_merge($row['resource'],[
+                'businessType'=>$variant['businessType'],'ispType'=>$variant['ispType'],'tag'=>$variant['tag'],
+            ])),
+            'prices'=>json_encode([30=>$variant['upstream_price']]),'available_count'=>2,'create_time'=>time(),
+        ]);
+        $again=$service->preview($query);
+        rejectedDb(function () use ($service,$again) {
+            $service->import($again['preview_token'],2,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
+        });
+        sameDb(Db::name('product')->where('id',$id)->value('price'),'34.99');
+        sameDb((int)Db::name('module_ipipd_product')->where('resource_key',$variant['key'])->value('product_id'),(int)$id);
+        sameDb(Db::name('module_ipipd_product')->where('resource_key',$again['rows'][0]['key'])->find(),null);
+    });
+    $test('D18: multiple legacy products in one city are rejected before migration',function () use ($service,$query,&$rows,$repo) {
+        $rows=[
+            ['countryCode'=>'USA','cityCode'=>'OLDMULTI','businessType'=>'RESIDENTIAL','availableCount'=>2],
+            ['countryCode'=>'USA','cityCode'=>'OLDMULTI','businessType'=>'BUSINESS2','availableCount'=>3],
+        ];
+        $p=$service->preview($query);$row=$p['rows'][0];
+        sameDb(count($row['variants']),2);
+        $ids=[];
+        foreach($row['variants'] as $index=>$variant) {
+            $item=$row;$item['name']='Legacy multi '.$index;$item['product_group_id']=2;$item['server_id']=5;$item['currency']='CNY';
+            $item['sale_price']='42.00';$item['upstream_price']=$variant['upstream_price'];
+            $id=$repo->createProduct($item);$ids[]=$id;
+            Db::name('module_ipipd_product')->insert([
+                'resource_key'=>$variant['key'],'server_id'=>5,'product_id'=>$id,
+                'resource'=>json_encode(array_merge($row['resource'],[
+                    'businessType'=>$variant['businessType'],'ispType'=>$variant['ispType'],'tag'=>$variant['tag'],
+                ])),
+                'prices'=>json_encode([30=>$variant['upstream_price']]),'available_count'=>$variant['available_count'],'create_time'=>time(),
+            ]);
+        }
+        rejectedDb(function () use ($service,$query) { $service->preview($query); });
+        foreach($ids as $id)sameDb((int)Db::name('product')->where('id',$id)->count(),1);
+        sameDb((int)Db::name('module_ipipd_product')->where('product_id','in',$ids)->count(),2);
+    });
+    $test('D19: multi-query preview merge retains one legacy product for city-group migration',function () use ($service,$query,&$rows,$repo) {
+        $rows=[['countryCode'=>'USA','cityCode'=>'CROSSQUERY','businessType'=>'RESIDENTIAL','availableCount'=>2]];
+        $first=$service->preview($query);$row=$first['rows'][0];$variant=$row['variants'][0];
+        $item=$row;$item['product_group_id']=2;$item['server_id']=5;$item['currency']='CNY';
+        $item['sale_price']='42.00';$item['upstream_price']=$variant['upstream_price'];
+        $id=$repo->createProduct($item);
+        Db::name('module_ipipd_product')->insert([
+            'resource_key'=>$variant['key'],'server_id'=>5,'product_id'=>$id,
+            'resource'=>json_encode(array_merge($row['resource'],[
+                'businessType'=>$variant['businessType'],'ispType'=>$variant['ispType'],'tag'=>$variant['tag'],
+            ])),
+            'prices'=>json_encode([30=>$variant['upstream_price']]),'available_count'=>2,'create_time'=>time(),
+        ]);
+        $normal=$service->preview($query);
+        $premium=$service->preview(array_merge($query,['tag'=>'Premium']));
+        $productCount=(int)Db::name('product')->count();
+        $token=$service->mergePreviews([$premium['preview_token'],$normal['preview_token']]);
+        $merged=$repo->lockPreview(hash('sha256',$token));
+        sameDb((int)$merged['payload']['rows'][0]['existing_product_id'],(int)$id);
+        sameDb(count($merged['payload']['rows'][0]['variants']),2);
+        $result=$service->import($token,2,[['key'=>$merged['payload']['rows'][0]['key'],'preserve'=>true]]);
+        sameDb($result['items'][0]['action'],'migrated_preserved');
+        sameDb($result['items'][0]['variant_count'],2);
+        sameDb((int)Db::name('product')->count(),$productCount);
+        sameDb((int)Db::name('module_ipipd_product')->where('product_id',$id)->count(),1);
+    });
+    $test('D13: merged multi-query previews are atomic, published and idempotent in real MySQL',function () use ($service,$query,&$rows,$pdo) {
         $rows=[['countryCode'=>'USA','cityCode'=>'TESTA','name'=>'测试城市甲','businessType'=>'RESIDENTIAL','availableCount'=>2]];
         $a=$service->preview($query);
         $rows=[['countryCode'=>'USA','cityCode'=>'TESTB','name'=>'测试城市乙','businessType'=>'RESIDENTIAL','availableCount'=>3]];
@@ -276,7 +399,7 @@ namespace {
         $result=$service->import($token,2,$selected);sameDb(count($result['items']),2);
         sameDb($service->mergePreviews(array_reverse($tokens)),$token);sameDb($service->import($token,2,$selected),$result);
         sameDb((int)Db::name('product')->count(),$before['product']+2);
-        foreach($result['items'] as $item){$p=Db::name('product')->where('id',$item['product_id'])->find();sameDb((int)$p['hidden'],1);sameDb(in_array((int)$p['qty'],[2,3],true),true);sameDb((int)$p['auto_setup'],0);sameDb($p['price'],'35.00');}
+        foreach($result['items'] as $item){$p=Db::name('product')->where('id',$item['product_id'])->find();sameDb((int)$p['hidden'],0);sameDb(in_array((int)$p['qty'],[2,3],true),true);sameDb((int)$p['auto_setup'],0);sameDb($p['price'],'42.00');}
     });
     echo "MYSQL RESULT passed=$passed failed=$failed; isolated fixture database retained; no site changes or real upstream writes.\n";
     exit($failed ? 1 : 0);
