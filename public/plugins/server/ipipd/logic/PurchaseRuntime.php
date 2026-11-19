@@ -9,6 +9,14 @@ use server\ipipd\lib\ExpiryApi;
 /** Explicit deployment gates; local tests inject fake gateways directly into PurchaseService. */
 class PurchaseRuntime
 {
+    private static function vault($required=false)
+    {
+        $key=getenv('IPIPD_CREDENTIAL_KEY');
+        if (!$required) {
+            return new CredentialVault(is_string($key)&&$key!=='' ? $key : '',true);
+        }
+        return new CredentialVault($key);
+    }
     public static function enabled() { return getenv('IPIPD_FULFILLMENT_ENABLED')==='1'; }
     public static function readEnabled() { return self::enabled() || getenv('IPIPD_DELIVERY_READ_ENABLED')==='1'; }
     public static function resetEnabled() { return getenv('IPIPD_CREDENTIAL_RESET_ENABLED')==='1'; }
@@ -43,24 +51,23 @@ class PurchaseRuntime
     public static function syncService()
     {
         if (!function_exists('get_admin_id') || (int)get_admin_id()<1) throw new \DomainException('请使用后台管理员拉取');
-        $key=getenv('IPIPD_CREDENTIAL_KEY');
-        if (!is_string($key) || $key==='') { throw new \DomainException('IPIPD 独立凭证加密密钥未配置'); }
         return new PurchaseService(function ($id) {
             $server=Db::name('server')->where('id',$id)->find();
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }
             // Its inherited create method is hard-disabled; neither sync branch calls it.
             return new ExpiryApi($server['url'],$server['username'],aes_password_decode($server['password']));
-        },new CredentialVault($key));
+        },self::vault(true));
     }
     public static function service()
     {
         if (!self::enabled()) { throw new \DomainException('履约开发预览尚未启用'); }
-        $vault=new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY'));
         return new PurchaseService(function ($id) {
             $server=Db::name('server')->where('id',$id)->find();
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }
-            return new PurchaseApi($server['url'],$server['username'],aes_password_decode($server['password']),getenv('IPIPD_PURCHASE_WRITES_ENABLED')==='1');
-        },$vault);
+            // Fulfillment is the single operational boundary. Once paid orders
+            // reach the dedicated worker/admin retry, writes are allowed.
+            return new PurchaseApi($server['url'],$server['username'],aes_password_decode($server['password']),true);
+        },self::vault());
     }
     public static function owns($hostId)
     {
@@ -71,27 +78,73 @@ class PurchaseRuntime
     }
     public static function created($hostId,array $custom=[])
     {
-        if (!self::enabled() || !self::owns($hostId)) { return; }
+        if (!self::owns($hostId)) { return; }
         // Original CartModel calls this while creating hosts inside its outer transaction.
-        // Failures propagate so that a sale cannot silently omit its pre-payment snapshot.
-        self::service()->capture($hostId,configuration('currency_code'),$custom);
+        // Snapshot capture is local-only; it never checks upstream stock or writes.
+        $service=self::localService('付款前快照禁止访问上游',false);
+        $service->capture($hostId,configuration('currency_code'),$custom);
     }
     public static function paid($orderId)
     {
-        if (!self::enabled()) { return; }
-        try { self::service()->paid($orderId); }
+        try {
+            // Payment completion only records local work. It must not construct or
+            // contact an upstream client: account balance, maintenance windows,
+            // disabled interfaces and missing credentials are fulfillment concerns.
+            $service=self::localService('付款入队禁止访问上游',false);
+            self::recoverPaidSnapshots($service,$orderId);
+            $service->paid($orderId);
+        }
         catch (\Throwable $e) { error_log('IPIPD payment enqueue requires review; inspect local order/snapshot records.'); }
+    }
+    /** Best-effort bridge for already-paid orders created before snapshots existed. */
+    public static function ensurePaidSnapshot($hostId)
+    {
+        // Local snapshot repair never contacts upstream and remains available to
+        // the administrator Pull action even when fulfillment writes are disabled.
+        try {
+            $service=self::localService('历史订单快照修复禁止访问上游',false);
+            self::recoverPaidSnapshots($service,0,(int)$hostId);
+            $orderId=(int)Db::name('host')->where('id',$hostId)->value('order_id');
+            if ($orderId>0) { $service->paid($orderId); }
+        }
+        catch (\Throwable $e) { error_log('IPIPD legacy paid snapshot requires review; inspect local order/host records.'); }
+    }
+    private static function recoverPaidSnapshots(PurchaseService $service,$orderId,$hostId=0)
+    {
+        $query=Db::name('host')->alias('h')->join('server s','s.id=h.server_id')
+            ->leftJoin('module_ipipd_snapshot snap','snap.host_id=h.id')
+            ->where('s.module','ipipd')->whereNull('snap.host_id');
+        if ($orderId>0) { $query->where('h.order_id',$orderId); }
+        else { $query->where('h.id',$hostId); }
+        foreach ($query->limit(25)->column('h.id') as $id) {
+            try { $service->capturePaidLegacy((int)$id,configuration('currency_code')); }
+            catch (\Throwable $e) {
+                error_log('IPIPD legacy paid snapshot requires review; inspect local order/host records.');
+            }
+        }
+    }
+    private static function localService($upstreamMessage,$requireVault=true)
+    {
+        return new PurchaseService(function () use ($upstreamMessage) {
+            throw new \DomainException($upstreamMessage);
+        },self::vault($requireVault));
     }
     public static function beforePay($orderId)
     {
-        // Use core tables first so a disabled/uninitialized module does not affect unrelated orders.
-        $owns=(bool)Db::name('host')->alias('h')->join('server s','s.id=h.server_id')->where('h.order_id',$orderId)->where('s.module','ipipd')->find();
-        if (!$owns && (!self::enabled() || !Db::name('module_ipipd_snapshot')->where('order_id',$orderId)->find())) { return; }
-        if (getenv('IPIPD_PURCHASE_WRITES_ENABLED')!=='1') {
-            return ['status'=>400,'msg'=>'IPIPD 履约或采购写入尚未启用，暂不能支付'];
+        // Payment is a platform financial operation. Upstream availability,
+        // inventory, credentials and write gates are fulfillment concerns and
+        // must never prevent a customer from paying a valid unpaid order.
+        $owns=(bool)Db::name('host')->alias('h')->join('server s','s.id=h.server_id')
+            ->where('h.order_id',$orderId)->where('s.module','ipipd')->find();
+        if (!$owns) { return; }
+        try {
+            $service=new PurchaseService(function () {
+                throw new \DomainException('付款检查禁止访问上游');
+            },self::vault());
+            $service->beforePayment($orderId);
+        } catch (\Throwable $e) {
+            return ['status'=>400,'msg'=>'订单金额或产品归属异常，请刷新订单后重试'];
         }
-        try { self::service()->beforePayment($orderId); }
-        catch (\Throwable $e) { return ['status'=>400,'msg'=>'IPIPD 订单快照、金额或接口状态不一致，请联系管理员核实后付款']; }
     }
     public static function cron()
     {
@@ -99,6 +152,14 @@ class PurchaseRuntime
         try {
             $service=self::service();
             // Recover a crash between platform payment commit and hook enqueue. Never rebuild a missing snapshot.
+            $paidHosts=Db::name('host')->alias('h')->join('server srv','srv.id=h.server_id')
+                ->join('order o','o.id=h.order_id')->leftJoin('module_ipipd_snapshot snap','snap.host_id=h.id')
+                ->where('srv.module','ipipd')->where('o.status','Paid')->whereNull('snap.host_id')
+                ->limit(10)->column('h.id');
+            foreach($paidHosts as $hostId) {
+                try { $service->capturePaidLegacy((int)$hostId,configuration('currency_code')); }
+                catch (\Throwable $e) {}
+            }
             $orders=Db::name('module_ipipd_snapshot')->alias('s')->leftJoin('module_ipipd_operation o','o.host_id=s.host_id')
                 ->join('order b','b.id=s.order_id')->whereNull('o.host_id')->where('b.status','Paid')->limit(10)->column('s.order_id');
             foreach (array_unique($orders) as $id) { self::paid($id); }

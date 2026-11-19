@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.13']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.14']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -36,10 +36,12 @@ class Ipipd
         $id=is_object($host) && isset($host->id) ? (int)$host->id : (int)($host['id'] ?? 0);
         if ($id<1) return ['status'=>400,'msg'=>'IPIPD 产品实例不存在'];
         try {
+            \server\ipipd\logic\PurchaseRuntime::ensurePaidSnapshot($id);
             return \server\ipipd\logic\NativeSyncResult::format(
                 \server\ipipd\logic\PurchaseRuntime::syncService()->syncExisting($id,'admin:'.get_admin_id()));
         } catch (\Throwable $e) {
-            return ['status'=>400,'msg'=>'IPIPD 上游订单尚未完成，或查询结果需要人工核实'];
+            $message=trim(preg_replace('/[\x00-\x1f\x7f]/',' ',(string)$e->getMessage()));
+            return ['status'=>400,'msg'=>$message!=='' ? substr($message,0,240) : 'IPIPD 上游订单尚未完成，或查询结果需要人工核实'];
         }
     }
     public function adminArea($params=[])
@@ -86,6 +88,7 @@ class Ipipd
         if ($id<1) return ['status'=>400,'msg'=>'IPIPD 产品实例不存在'];
         self::$nativeRetryHosts[$id]=true;
         try {
+            \server\ipipd\logic\PurchaseRuntime::ensurePaidSnapshot($id);
             $service=\server\ipipd\logic\PurchaseRuntime::service();
             $service->retryFailed($id,'native_create');
             $service->step($id);
@@ -104,7 +107,7 @@ class Ipipd
             if (in_array($state,['processing','uncertain'],true)) {
                 return ['status'=>400,'msg'=>'上游订单已提交或结果待核实，请点击“拉取”查询，未重复采购'];
             }
-            return ['status'=>400,'msg'=>'上游开通未完成，请检查余额或接口状态后重试'];
+            return ['status'=>400,'msg'=>'客户付款已保留；上游暂不可用、余额不足或暂无库存，稍后可再次点击“开通”重试'];
         } catch (\Throwable $e) {
             return ['status'=>400,'msg'=>$e->getMessage() ?: '仅允许重试已确认失败的上游订单'];
         }

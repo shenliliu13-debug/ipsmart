@@ -169,20 +169,19 @@ $test('G12: bill-total tampering after enqueue is rechecked before the fake upst
     eqP((int)\think\facade\Db::name('fake_upstream')->count(),$before);
     eqP((int)\think\facade\Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),0);
 });
-$test('G13: native payment entry rejects bad total BEFORE credit mutation, not only before procurement',function () {
+$test('G13: native payment entry rejects a financial total mismatch BEFORE credit mutation',function () {
     $cart=cartFixtureP();
     try {
         eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200); $o=$r['data']['order_id'];
         \think\facade\Db::name('order')->where('id',$o)->update(['amount'=>'0.01','amount_unpaid'=>'0.01']);
-        // Local fixture enables this gate for validation only. OrderTmpModel is asked for credit,
-        // the rejection must happen before our credit sentinel; no gateway/API is instantiated.
-        putenv('IPIPD_PURCHASE_WRITES_ENABLED=1');
+        // Upstream availability is irrelevant here: the platform bill itself is inconsistent,
+        // so rejection must happen before our credit sentinel or any upstream call.
         $before=countsCartP(); $credit=\think\facade\Db::name('client')->where('id',7)->value('credit');
         $payment=(new \app\common\model\OrderTmpModel())->pay(['id'=>$o,'gateway'=>'credit']);
-        eqP($payment['status'],400); eqP($payment['msg'],'IPIPD 订单快照、金额或接口状态不一致，请联系管理员核实后付款');
+        eqP($payment['status'],400); eqP($payment['msg'],'订单金额或产品归属异常，请刷新订单后重试');
         eqP(\think\facade\Db::name('order')->where('id',$o)->value('status'),'Unpaid');
         eqP(\think\facade\Db::name('client')->where('id',7)->value('credit'),$credit); eqP(countsCartP(),$before);
-    } finally { putenv('IPIPD_PURCHASE_WRITES_ENABLED'); cartCleanupP(); }
+    } finally { cartCleanupP(); }
 });
 $test('G14A: product-level promotion is accepted when net payment covers upstream cost and minimum profit',function () use ($service) {
     $cart=cartFixtureP();
@@ -308,18 +307,18 @@ $test('G17: grouped recommendation uses its own 200 percent price at cart and sn
         cartCleanupP();
     }
 });
-$test('G14: pre-payment guard accepts a valid frozen bill and rejects missing snapshot or disabled procurement',function () {
+$test('G14: payment never depends on upstream writes, source status or snapshot availability',function () {
     $cart=cartFixtureP();
     try {
         eqP($cart->createCart(cartInputP())['status'],200); $r=$cart->settle([0]); eqP($r['status'],200); $o=$r['data']['order_id'];
-        eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400);
-        putenv('IPIPD_PURCHASE_WRITES_ENABLED=1');
         eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o),null);
-        // Simulate corrupt association without deleting any record.
+        // Missing fulfillment snapshot and a disabled upstream source do not block the bill.
         $h=$r['data']['host_ids'][0]; \think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->update(['host_id'=>99999999]);
-        try { eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400); }
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>0]);
+        try { eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o),null); }
         finally { \think\facade\Db::name('module_ipipd_snapshot')->where('host_id',99999999)->update(['host_id'=>$h]); }
-        putenv('IPIPD_FULFILLMENT_ENABLED'); eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o)['status'],400);
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>1]);
+        putenv('IPIPD_FULFILLMENT_ENABLED'); eqP(\server\ipipd\logic\PurchaseRuntime::beforePay($o),null);
         eqP(\server\ipipd\logic\PurchaseRuntime::beforePay(99999999),null);
-    } finally { putenv('IPIPD_PURCHASE_WRITES_ENABLED'); cartCleanupP(); }
+    } finally { \think\facade\Db::name('server')->where('id',5)->update(['status'=>1]); cartCleanupP(); }
 });

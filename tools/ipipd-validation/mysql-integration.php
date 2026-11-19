@@ -154,7 +154,7 @@ namespace {
         $result=$service->import($preview['preview_token'],2,selectDb($preview));
         sameDb($transportCalls,$before,'import must never request upstream');
         $product=$pdo->query('SELECT * FROM fixture_product')->fetch(\PDO::FETCH_ASSOC);
-        foreach (['hidden'=>0,'stock_control'=>1,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
+        foreach (['hidden'=>0,'stock_control'=>0,'qty'=>20,'auto_setup'=>0,'rel_id'=>5,'natural_month_prepaid'=>0,'sync_stock'=>0] as $key=>$value) { sameDb((int)$product[$key],$value,$key); }
         sameDb($product['price'],'42.00'); sameDb($product['cycle'],'30 天');
         sameDb((int)Db::name('module_ipipd_product')->count(),1);
         sameDb(json_decode(Db::name('module_ipipd_product')->value('prices'),true),[30=>'35.00']);

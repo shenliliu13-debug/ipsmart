@@ -8,4 +8,5 @@ interface PurchaseGateway
     public function preflight(array $snapshot);
     public function create(array $snapshot,$external);
     public function lookup(array $snapshot,$external,$orderNo);
+    public function lookupByOrderNo(array $snapshot,$orderNo);
 }

@@ -39,5 +39,12 @@ namespace server\ipipd\lib {
             $row=\think\facade\Db::name('scheduler_upstream')->where('external_no',$external)->find();
             return $row?json_decode($row['payload'],true):null;
         }
+        public function lookupByOrderNo(array $s,$number){
+            foreach(\think\facade\Db::name('scheduler_upstream')->select()->toArray() as $row){
+                $payload=json_decode($row['payload'],true);
+                if(($payload['order']['orderNo']??null)===$number)return $payload;
+            }
+            return null;
+        }
     }
 }

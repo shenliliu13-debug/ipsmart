@@ -5,6 +5,7 @@ if (PHP_SAPI!=='cli' || getenv('IPIPD_LOCAL_MYSQL_TEST')!=='1') { exit(2); }
 if (!function_exists('aes_password_decode')) {
     function aes_password_decode($value) { return $value; }
 }
+require_once __DIR__.'/native-purchase-fixtures.php';
 require dirname(__DIR__,2).'/vendor/autoload.php';
 spl_autoload_register(function ($class) {
     $p='server\\ipipd\\';
@@ -102,6 +103,20 @@ class FakePurchaseGateway implements PurchaseGateway {
         if ($this->beforeReturn) { call_user_func($this->beforeReturn); }
         return $r;
     }
+    public function lookupByOrderNo(array $snapshot,$orderNo) {
+        if ($this->empty) { return null; }
+        $matches=[];
+        foreach(Db::name('fake_upstream')->select()->toArray() as $row) {
+            $r=json_decode($row['response'],true);
+            if (($r['order']['orderNo'] ?? null)===$orderNo) { $matches[]=$r; }
+        }
+        if (!$matches) { return null; }
+        if (count($matches)!==1) { throw new UnexpectedValueException('duplicate upstream order'); }
+        $r=$matches[0];
+        if ($this->mutate) { $r=call_user_func($this->mutate,$r); }
+        if ($this->beforeReturn) { call_user_func($this->beforeReturn); }
+        return $r;
+    }
     public function resetCredentials($proxyId) {
         $this->resetCalls++;
         if ($this->resetChanged) { $this->resetCurrent=$this->resetResult; }
@@ -167,6 +182,40 @@ $test('F03-isp: selected broadcast IP type is frozen in the purchase snapshot',f
     $payload=json_decode(Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
     eqP($payload['resource']['ispType'],1);
 });
+$test('F03A: legacy paid order without a snapshot recovers only from matching local payment records',function () use ($service) {
+    list($o,$h)=fixtureP($service);
+    Db::name('module_ipipd_snapshot')->where('host_id',$h)->delete();
+    Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+    Db::name('host')->where('id',$h)->update(['status'=>'Pending']);
+    $service->capturePaidLegacy($h,'CNY');
+    $payload=json_decode(Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
+    eqP($payload['captured_after_payment'],true);
+    eqP($payload['legacy_paid_recovery'],'ipipd-paid-recovery-20261119');
+    eqP($payload['unit_price'],'20.00');
+    $service->paid($o);eqP(stateP($h),'ready');
+});
+$test('F03B: payment hook recovers a legacy snapshot and queues only after local recovery',function () use ($service) {
+    $GLOBALS['ipipd_native_config']['currency_code']='CNY';
+    list($o,$h)=fixtureP($service);
+    Db::name('module_ipipd_snapshot')->where('host_id',$h)->delete();
+    Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+    Db::name('host')->where('id',$h)->update(['status'=>'Pending']);
+    $before=(int)Db::name('module_ipipd_operation')->where('host_id',$h)->count();
+    \server\ipipd\logic\PurchaseRuntime::paid($o);
+    eqP($before,0);
+    eqP((int)Db::name('module_ipipd_snapshot')->where('host_id',$h)->count(),1);
+    eqP(stateP($h),'ready');
+});
+$test('F03C: administrator Open recovers a legacy snapshot and creates a ready task without upstream access',function () use ($service) {
+    $GLOBALS['ipipd_native_config']['currency_code']='CNY';
+    list($o,$h)=fixtureP($service);
+    Db::name('module_ipipd_snapshot')->where('host_id',$h)->delete();
+    Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+    Db::name('host')->where('id',$h)->update(['status'=>'Pending']);
+    \server\ipipd\logic\PurchaseRuntime::ensurePaidSnapshot($h);
+    eqP((int)Db::name('module_ipipd_snapshot')->where('host_id',$h)->count(),1);
+    eqP(stateP($h),'ready');
+});
 $test('F04: accepted purchase stays Pending; only lookup activates and encrypts credentials',function () use ($service,$clock) {
     list($o,$h)=fixtureP($service); payP($service,$o,$h); $service->step($h);
     eqP(stateP($h),'processing'); eqP(Db::name('host')->where('id',$h)->value('status'),'Pending');
@@ -182,6 +231,24 @@ $test('F04-sync: native host pull reconciles an already-submitted order without 
     $clock->now+=200; $result=$service->syncExisting($h);
     eqP($result['state'],'delivered'); eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->count(),1);
     eqP((int)Db::name('fake_upstream')->count(),$before+1); eqP((int)Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),1);
+});
+$test('F04-manual-sync: an upstream-console order can be linked by its order number without another purchase',function () use ($service,$gateway,$clock) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h);
+    $snapshot=json_decode(Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
+    $number=$gateway->create($snapshot,'MANUAL-UPSTREAM-EXT-'.$h);
+    $before=(int)Db::name('fake_upstream')->count();
+    Db::name('module_ipipd_operation')->where('host_id',$h)->delete();
+    Db::name('host')->where('id',$h)->update(['name'=>$number]);
+    $clock->now+=200;
+    $result=$service->syncExisting($h,'admin:1');
+    eqP($result['state'],'delivered');
+    eqP((int)Db::name('fake_upstream')->count(),$before);
+    $op=Db::name('module_ipipd_operation')->where('host_id',$h)->find();
+    eqP($op['upstream_no'],$number); eqP((int)$op['attempts'],1);
+    eqP(strpos($op['external_no'],'MANUAL-'),0);
+    eqP(Db::name('host')->where('id',$h)->value('status'),'Active');
+    $audit=Db::name('module_ipipd_recovery')->where('host_id',$h)->find();
+    eqP($audit['actor'],'admin:1');
 });
 $test('F05: repeated payment never resubmits; ambiguous native Pending regression is held for review',function () use ($service,$clock) {
     list($o,$h)=fixtureP($service); payP($service,$o,$h);
@@ -231,7 +298,7 @@ $test('F10: confirmed upstream failure creates no delivery or success event',fun
     $gateway->mutate=function ($r) { $r['order']['status']=4; return $r; };
     pollsP($service,$clock,$h); eqP(stateP($h),'failed_confirmed'); eqP((int)Db::name('module_ipipd_outbox')->where('host_id',$h)->count(),0);
 });
-$test('F10-retry: confirmed insufficient-balance failure can be retried once after funding',function () use ($service,$gateway,$clock) {
+$test('F10-retry: confirmed failure can be retried once; native Open is idempotent while ready',function () use ($service,$gateway,$clock) {
     $beforeUpstream=(int)Db::name('fake_upstream')->count();
     list($o,$h)=fixtureP($service); payP($service,$o,$h); $gateway->createFailure=true;
     $service->step($h); eqP(stateP($h),'uncertain');
@@ -241,7 +308,10 @@ $test('F10-retry: confirmed insufficient-balance failure can be retried once aft
     eqP($retry['state'],'ready'); eqP(stateP($h),'ready');
     eqP(Db::name('module_ipipd_operation')->where('host_id',$h)->value('upstream_no'),'');
     eqP(Db::name('module_ipipd_operation')->where('host_id',$h)->value('external_no')!==$oldExternal,true);
-    rejectP(function () use ($service,$h) { $service->retryFailed($h,'native_create'); });
+    $retryAgain=$service->retryFailed($h,'native_create');
+    eqP($retryAgain['state'],'ready');
+    eqP($retryAgain['external_no'],$retry['external_no']);
+    eqP(Db::name('module_ipipd_operation')->where('host_id',$h)->value('external_no'),$retry['external_no']);
     $service->step($h); eqP(stateP($h),'processing');
     Db::name('module_ipipd_operation')->where('host_id',$h)->update(['next_at'=>$clock->now]);
     $service->step($h); eqP(stateP($h),'delivered');
@@ -276,6 +346,12 @@ $test('F14: write gate and failed preflight do not consume the durable purchase 
     list($o,$h)=fixtureP($service); payP($service,$o,$h); $gateway->writes=false; $service->step($h); eqP(stateP($h),'ready');
     $gateway->writes=true; $gateway->preflightFails=true; $service->step($h); eqP(stateP($h),'ready');
     eqP((int)Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),0);
+    $gateway->preflightFails=false;
+    $retry=$service->retryFailed($h,'native_create');
+    eqP($retry['state'],'ready');
+    Db::name('module_ipipd_operation')->where('host_id',$h)->update(['next_at'=>$clock->now]);
+    $service->step($h); eqP(stateP($h),'processing');
+    eqP((int)Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),1);
 });
 $test('F15: refunded payment is rechecked before procurement',function () use ($service) {
     list($o,$h)=fixtureP($service); payP($service,$o,$h); Db::name('order')->where('id',$o)->update(['refund_amount'=>'20.00']);

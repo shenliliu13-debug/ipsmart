@@ -82,7 +82,10 @@ class ThinkCatalogRepository implements CatalogRepository
         $this->requireSuccess($model->updateServer(['id'=>$id,'auto_setup'=>0,'type'=>'server','rel_id'=>$item['server_id'],'show'=>0]));
         $this->requireSuccess($model->updateProduct(['id'=>$id,'name'=>$item['name'],'product_group_id'=>$item['product_group_id'],
             'description'=>'',
-            'hidden'=>0,'stock_control'=>1,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
+            // IPIPD collects payment first and fulfills asynchronously. Native
+            // stock control must not reject a valid sale merely because the
+            // upstream is temporarily sold out, unavailable or awaiting funds.
+            'hidden'=>0,'stock_control'=>0,'qty'=>(int)$item['available_count'],'pay_type'=>'recurring_prepayment','product_id'=>0,
             'price'=>$salePrice,'upgrade'=>[],'renew_rule'=>'due','auto_renew_in_advance'=>0,'sync_stock'=>0]));
         // Explicit exact-day marker; public updateProduct has no natural_month_prepaid parameter.
         $model->where('id',$id)->update(['natural_month_prepaid'=>0]);

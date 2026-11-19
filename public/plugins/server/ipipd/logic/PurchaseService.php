@@ -32,10 +32,26 @@ class PurchaseService
     /** Must run during trusted order creation, BEFORE payment, never reconstruct after payment. */
     public function capture($hostId,$currency,array $custom=[])
     {
+        return $this->captureInternal($hostId,$currency,$custom,false);
+    }
+    /**
+     * One-time recovery for a legacy paid order that predates snapshots. The
+     * immutable native order/host item remains authoritative; this only records
+     * the already-paid selection so a later native "Open" or "Pull" can work.
+     */
+    public function capturePaidLegacy($hostId,$currency,array $custom=[])
+    {
+        return $this->captureInternal($hostId,$currency,$custom,true);
+    }
+    private function captureInternal($hostId,$currency,array $custom,$paidLegacy)
+    {
         if (!is_string($currency) || !preg_match('/^[A-Z]{3}$/D',$currency)) { throw new \DomainException('网站币种未明确'); }
-        return Db::transaction(function () use ($hostId,$currency,$custom) {
+        return Db::transaction(function () use ($hostId,$currency,$custom,$paidLegacy) {
             $host=Db::name('host')->where('id',$hostId)->lock(true)->find();
-            if (!$host || $host['status']!=='Unpaid' || (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0) { throw new \DomainException('只接受未付款的独立正式产品'); }
+            if (!$host || (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0 ||
+                ($paidLegacy ? !in_array($host['status'],['Unpaid','Pending','Failed'],true) : $host['status']!=='Unpaid')) {
+                throw new \DomainException('只接受订单所属的独立正式产品');
+            }
             // The native after_host_create hook receives the outer settle
             // payload, not the selected cart row. Recover only the IPIPD line
             // fields from the host row that native core already persisted.
@@ -48,7 +64,29 @@ class PurchaseService
             $existing=$this->table('snapshot')->where('host_id',$hostId)->find();
             if ($existing) { return; } // Never replace an immutable quote with current product settings.
             $order=Db::name('order')->where('id',$host['order_id'])->lock(true)->find();
-            if (!$order || $order['status']!=='Unpaid' || (int)$order['client_id']!==(int)$host['client_id'] || (int)$host['client_id']<=0) { throw new \DomainException('订单状态或归属不匹配'); }
+            if (!$order || $order['status']!==($paidLegacy ? 'Paid' : 'Unpaid') ||
+                (int)$order['client_id']!==(int)$host['client_id'] || (int)$host['client_id']<=0 ||
+                ($paidLegacy && ($order['amount_unpaid']!=='0.00' || $order['refund_amount']!=='0.00' ||
+                    (int)$order['is_refund']!==0 || (int)$order['is_recycle']!==0))) {
+                throw new \DomainException('订单状态或归属不匹配');
+            }
+            if ($paidLegacy) {
+                $items=Db::name('order_item')->where('order_id',$order['id'])->lock(true)->select()->toArray();
+                $total='0.00';
+                foreach($items as $billItem) {
+                    $total=bcadd($total,PurchasePricePolicy::amount($billItem['amount'] ?? null),2);
+                }
+                $hostItems=array_values(array_filter($items,function($item) use($host) {
+                    return $item['type']==='host' && (int)$item['host_id']===(int)$host['id'];
+                }));
+                if (count($hostItems)!==1 || bccomp($total,$order['amount'],2)!==0 ||
+                    (int)$hostItems[0]['client_id']!==(int)$host['client_id'] ||
+                    (int)$hostItems[0]['product_id']!==(int)$host['product_id'] ||
+                    (int)$hostItems[0]['rel_id']!==(int)$host['id'] ||
+                    PurchasePricePolicy::amount($hostItems[0]['amount'] ?? null)!==$host['first_payment_amount']) {
+                    throw new \DomainException('历史订单子项或付款金额不完整');
+                }
+            }
             $mapping=$this->table('product')->where('product_id',$host['product_id'])->find();
             $product=Db::name('product')->where('id',$host['product_id'])->find();
             if (!$mapping || !$product || $product['type']!=='server' || (int)$product['rel_id']!==(int)$mapping['server_id'] ||
@@ -85,8 +123,9 @@ class PurchaseService
                 'tag'=>$resource['tag'],'businessType'=>$resource['businessType']],[array_merge($resource,['availableCount'=>1])]);
             $server=Db::name('server')->where('id',$mapping['server_id'])->lock(true)->find();
             $source=$this->table('source')->where('server_id',$mapping['server_id'])->find();
-            if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
-                hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$source['fingerprint']) { throw new \DomainException('上游身份或启用状态已变化'); }
+            if (!$server || $server['module']!=='ipipd') { throw new \DomainException('上游接口不存在'); }
+            $fingerprint=$source && is_string($source['fingerprint'] ?? null) && preg_match('/^[a-f0-9]{64}$/D',$source['fingerprint'])
+                ? $source['fingerprint'] : hash('sha256',rtrim($server['url'],'/')."\n".$server['username']);
             $lineTag=$resource['tag']; $cidr='';
             if (array_key_exists('ipipd_line_tag',$custom)) {
                 if (!is_scalar($custom['ipipd_line_tag'])) throw new \DomainException('线路参数无效');
@@ -96,24 +135,25 @@ class PurchaseService
                 if (!is_scalar($custom['ipipd_cidr'])) throw new \DomainException('网段参数无效');
                 $cidr=trim((string)$custom['ipipd_cidr']);
             }
-            $defaultIsp=ProductGroup::isGrouped($mappingResource)?null:(int)$mappingResource['ispType'];
-            $defaultTag=ProductGroup::isGrouped($mappingResource)?null:$mappingResource['tag'];
-            if ($variantKey!=='' || $ispType!==$defaultIsp || $lineTag!==$defaultTag || $cidr!=='') {
-                $gateway=$this->gateway(['server_id'=>(int)$mapping['server_id'],'fingerprint'=>$source['fingerprint']]);
-                if (!method_exists($gateway,'verifyLineSelection')) throw new \DomainException('当前接口不支持线路选择');
-                $selected=$gateway->verifyLineSelection($resource,$lineTag,$cidr);
-                $resource['tag']=$selected['tag']; $resource['line_id']=$selected['line_id'];
-                if ($selected['cidr']!=='') $resource['cidr']=$selected['cidr'];
-            }
+            // Freeze the selected values without contacting the upstream. Stock,
+            // account balance, credentials and line availability are checked only
+            // by the post-payment fulfillment task. This keeps customer payment
+            // available during upstream maintenance or insufficient balance.
+            $resource['tag']=$lineTag;
+            if ($cidr!=='') { $resource['cidr']=$cidr; }
             $cost=PurchasePricePolicy::costForOrder($mapping,$days,$pricing['price'],$variantKey);
             $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$unitPrice,
                 'upstream_cost'=>$cost,'variant_key'=>$variantKey,'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
                 'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>self::FIELD_POLICY];
+            if ($paidLegacy) {
+                $data['captured_after_payment']=true;
+                $data['legacy_paid_recovery']='ipipd-paid-recovery-20261119';
+            }
             // Keep the selected line/CIDR in the immutable purchase snapshot;
             // the local product mapping remains the operator's default.
             $data['resource']=$resource;
             $this->table('snapshot')->insert(['host_id'=>$hostId,'order_id'=>$host['order_id'],'product_id'=>$host['product_id'],
-                'client_id'=>$host['client_id'],'server_id'=>$mapping['server_id'],'fingerprint'=>$source['fingerprint'],
+                'client_id'=>$host['client_id'],'server_id'=>$mapping['server_id'],'fingerprint'=>$fingerprint,
                 'payload'=>json_encode($data),'create_time'=>$this->now()]);
         });
     }
@@ -177,22 +217,41 @@ class PurchaseService
                 bccomp($order['credit'],'0.00',2)<0 || bccomp($order['amount_unpaid'],'0.00',2)<0) {
                 throw new \DomainException('订单待付金额或余额分配异常');
             }
-            $ids=Db::name('host')->alias('h')->join('server s','s.id=h.server_id')->where('h.order_id',$orderId)->where('s.module','ipipd')->column('h.id');
-            $ids=array_unique(array_merge($ids,$this->table('snapshot')->where('order_id',$orderId)->column('host_id')));
-            if (!$ids) { throw new \DomainException('缺少 IPIPD 产品'); }
-            foreach ($ids as $id) {
-                $snapshot=$this->snapshot($id); list($host)=$this->authority($snapshot,true);
-                if ($host['status']!=='Unpaid' || $this->table('operation')->where('host_id',$id)->find()) {
+            $hosts=Db::name('host')->alias('h')->join('server s','s.id=h.server_id')
+                ->where('h.order_id',$orderId)->where('s.module','ipipd')->lock(true)
+                ->field('h.*')->select()->toArray();
+            if (!$hosts) { throw new \DomainException('缺少 IPIPD 产品'); }
+            $allItems=Db::name('order_item')->where('order_id',$orderId)->lock(true)->select()->toArray();
+            $total='0.00';
+            foreach ($allItems as $item) { $total=bcadd($total,PurchasePricePolicy::amount($item['amount'] ?? null),2); }
+            if (bccomp($total,$order['amount'],2)!==0) { throw new \DomainException('订单总额与子项不一致'); }
+            foreach ($hosts as $host) {
+                $id=(int)$host['id'];
+                $items=Db::name('order_item')->where('order_id',$orderId)->where('host_id',$id)
+                    ->where('type','host')->lock(true)->select()->toArray();
+                if (count($items)!==1 || (int)$items[0]['client_id']!==(int)$order['client_id'] ||
+                    (int)$items[0]['product_id']!==(int)$host['product_id'] ||
+                    (int)$items[0]['rel_id']!==$id || bccomp(PurchasePricePolicy::amount($items[0]['amount'] ?? null),'0.00',2)<=0) {
+                    throw new \DomainException('产品付款子项异常');
+                }
+                if ($host['status']!=='Unpaid' || (int)$host['client_id']!==(int)$order['client_id'] ||
+                    (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 ||
+                    $this->table('operation')->where('host_id',$id)->find()) {
                     throw new \DomainException('产品已进入其他履约流程');
                 }
-                // Validate enabled source and its immutable identity without making an API call.
-                $server=Db::name('server')->where('id',$snapshot['server_id'])->lock(true)->find();
-                if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
-                    hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$snapshot['fingerprint']) {
-                    throw new \DomainException('上游接口身份或启用状态已变化');
+                $snapshot=$this->table('snapshot')->where('host_id',$id)->find();
+                if ($snapshot) {
+                    $data=json_decode((string)$snapshot['payload'],true);
+                    if (!is_array($data) || (int)$snapshot['order_id']!==(int)$orderId ||
+                        (int)$snapshot['client_id']!==(int)$order['client_id'] ||
+                        (int)$snapshot['product_id']!==(int)$host['product_id'] ||
+                        (int)$snapshot['server_id']!==(int)$host['server_id'] ||
+                        ($data['unit_price'] ?? null)!==$host['first_payment_amount']) {
+                        throw new \DomainException('付款前商品快照不一致');
+                    }
                 }
             }
-            return count($ids);
+            return count($hosts);
         });
     }
     public function paid($orderId)
@@ -243,10 +302,21 @@ class PurchaseService
                 throw new \DomainException('上游接口身份或启用状态已变化');
             }
             $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
-            if (!$op || $op['state']!=='failed_confirmed' || (int)$op['attempts']!==1 ||
-                (int)$op['lease_until']>$this->now() || !in_array($host['status'],['Pending','Failed'],true) ||
+            if (!$op || (int)$op['lease_until']>$this->now() ||
+                !in_array($host['status'],['Pending','Failed'],true) ||
                 $this->table('delivery')->where('host_id',$id)->find()) {
-                throw new \DomainException('仅允许重试已确认失败的上游订单；结果不明请先点击拉取核实');
+                throw new \DomainException('当前产品没有可重新发起的开通任务，请刷新状态');
+            }
+            $ready=$op['state']==='ready' && (int)$op['attempts']===0;
+            $failed=$op['state']==='failed_confirmed' && (int)$op['attempts']===1;
+            if (!$ready && !$failed) {
+                throw new \DomainException('上游结果仍在处理中；请点击“拉取”核实，不能重复开通');
+            }
+            if ($ready) {
+                $this->table('operation')->where('host_id',$id)->update([
+                    'next_at'=>$this->now(),'lease_until'=>0,'last_code'=>'MANUAL_OPEN_READY','updated_at'=>$this->now(),
+                ]);
+                return ['state'=>'ready','external_no'=>$op['external_no'],'previous_upstream_no'=>$op['upstream_no'],'actor'=>$actor];
             }
             // Keep the failed order number in the native host name until a new
             // upstream number is confirmed; the operation gets a fresh idempotency key.
@@ -360,6 +430,82 @@ class PurchaseService
         return $state;
     }
     /**
+     * Attach an order created manually in the IPIPD console. The administrator
+     * enters the upstream order number into the native host identifier and
+     * clicks Pull. Read-only lookup and local snapshot checks still apply.
+     */
+    public function attachUpstream($id,$orderNo,$actor='admin_manual')
+    {
+        if (!is_string($actor) || !preg_match('/^[a-zA-Z0-9:_-]{1,96}$/D',$actor)) throw new \DomainException('无效操作者');
+        $orderNo=PurchaseApi::identifier($orderNo);
+        $s=$this->snapshot($id);
+        list($host,$item)=$this->authority($s);
+        if ($host['status']!=='Pending' || $this->table('delivery')->where('host_id',$id)->find()) {
+            throw new \DomainException('仅等待开通的产品可以关联手工上游订单');
+        }
+        $op=$this->table('operation')->where('host_id',$id)->find();
+        if ($op && !(($op['state']==='ready' && (int)$op['attempts']===0) ||
+            ($op['state']==='failed_confirmed' && (int)$op['attempts']===1))) {
+            throw new \DomainException('已有自动开通记录，请先使用“拉取”核实，不能重复关联');
+        }
+        $duplicate=$this->table('operation')->where('upstream_no',$orderNo)->where('host_id','<>',$id)->find();
+        if ($duplicate) throw new \DomainException('该上游订单已关联其他产品');
+        $gateway=$this->gateway($s);
+        if (!method_exists($gateway,'lookupByOrderNo')) throw new \DomainException('当前接口不支持按上游订单号拉取');
+        $result=$gateway->lookupByOrderNo($s['data'],$orderNo);
+        if ($result===null) throw new \DomainException('没有查询到该上游订单，请核对产品标识');
+        $order=$result['order'] ?? [];
+        if (($order['orderNo'] ?? null)!==$orderNo || ($order['type'] ?? null)!==1 ||
+            ($order['quantity'] ?? null)!==1 || ($order['days'] ?? null)!==$s['data']['days'] ||
+            ($order['currency'] ?? null)!==$s['data']['currency']) {
+            throw new \DomainException('上游订单的周期、币种、数量或类型与本地账单不一致');
+        }
+        $token=bin2hex(random_bytes(16));
+        $audit=0;
+        $row=Db::transaction(function () use ($id,$s,$item,$orderNo,$actor,$token,&$audit) {
+            list($current,$currentItem)=$this->authority($s);
+            if ($current['status']!=='Pending' || (int)$currentItem['id']!==(int)$item['id'] ||
+                $this->table('delivery')->where('host_id',$id)->find()) {
+                throw new \DomainException('产品状态已变化，请刷新后重试');
+            }
+            $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+            if ($op && !(($op['state']==='ready' && (int)$op['attempts']===0) ||
+                ($op['state']==='failed_confirmed' && (int)$op['attempts']===1))) {
+                throw new \DomainException('已有自动开通记录，请使用“拉取”核实');
+            }
+            $duplicate=$this->table('operation')->where('upstream_no',$orderNo)->where('host_id','<>',$id)->find();
+            if ($duplicate) throw new \DomainException('该上游订单已关联其他产品');
+            $external='MANUAL-'.bin2hex(random_bytes(12));
+            if ($op) {
+                $previous=$op['last_code'];
+                $this->table('operation')->where('host_id',$id)->update([
+                    'external_no'=>$external,'upstream_no'=>$orderNo,'state'=>'processing','attempts'=>1,'polls'=>0,
+                    'next_at'=>$this->now()+60,'lease_token'=>$token,'lease_until'=>$this->now()+120,
+                    'submitted_at'=>$this->now(),'updated_at'=>$this->now(),'last_code'=>'MANUAL_UPSTREAM_LINKED',
+                ]);
+                $row=array_merge($op,['external_no'=>$external,'upstream_no'=>$orderNo,'state'=>'processing','attempts'=>1,
+                    'last_code'=>'MANUAL_UPSTREAM_LINKED']);
+            } else {
+                $previous='NO_OPERATION';
+                $this->table('operation')->insert([
+                    'host_id'=>$id,'item_id'=>(int)$item['id'],'external_no'=>$external,'upstream_no'=>$orderNo,
+                    'state'=>'processing','attempts'=>1,'polls'=>0,'next_at'=>$this->now()+60,
+                    'lease_token'=>$token,'lease_until'=>$this->now()+120,'created_at'=>$this->now(),
+                    'submitted_at'=>$this->now(),'updated_at'=>$this->now(),'last_code'=>'MANUAL_UPSTREAM_LINKED',
+                ]);
+                $row=$this->table('operation')->where('host_id',$id)->find();
+            }
+            $audit=$this->table('recovery')->insertGetId(['host_id'=>$id,'actor'=>$actor,
+                'reason'=>'IDCsmart 原生拉取：手工关联上游订单 '.$orderNo,'sandbox_missing_autorenew'=>0,
+                'previous_code'=>$previous,'created_at'=>$this->now()]);
+            return $row;
+        });
+        $this->lookupExisting($s,$row,$gateway,$token,false);
+        $state=$this->table('operation')->where('host_id',$id)->value('state');
+        $this->table('recovery')->where('id',$audit)->update(['outcome'=>$state]);
+        return ['state'=>$state,'delivery'=>$this->table('delivery')->where('host_id',$id)->find()];
+    }
+    /**
      * Native admin host sync: query an existing upstream order/instance only.
      * This path never creates or renews an upstream order and does not require sales gates.
      */
@@ -406,6 +552,10 @@ class PurchaseService
             });
             return ['state'=>'delivered','delivery'=>$delivery];
         }
+        if (!$op || ($op['state']==='ready' && (int)$op['attempts']===0) ||
+            ($op['state']==='failed_confirmed' && (int)$op['attempts']===1)) {
+            return $this->attachUpstream($id,(string)$host['name'],$actor);
+        }
         if (!$op || !in_array($op['state'],['submitting','processing','uncertain','manual_review'],true) ||
             (int)$op['attempts']!==1 || (int)$op['lease_until']>$this->now()) {
             throw new \DomainException('没有可拉取的已提交上游订单，请先核对订单状态');
@@ -433,10 +583,14 @@ class PurchaseService
     {
         $id=$s['host_id'];
         try {
-            $result=$gateway->lookup($s['data'],$op['external_no'],$op['upstream_no']);
+            $manual=strpos((string)$op['external_no'],'MANUAL-')===0;
+            $result=$manual
+                ? $gateway->lookupByOrderNo($s['data'],$op['upstream_no'])
+                : $gateway->lookup($s['data'],$op['external_no'],$op['upstream_no']);
             if ($result===null) { $this->waiting($op,$token,'ORDER_NOT_FOUND'); return; }
             $order=$result['order'];
-            if (($order['externalOrderNo'] ?? null)!==$op['external_no'] || ($op['upstream_no']!=='' && ($order['orderNo'] ?? null)!==$op['upstream_no']) ||
+            if ((!$manual && ($order['externalOrderNo'] ?? null)!==$op['external_no']) ||
+                ($op['upstream_no']!=='' && ($order['orderNo'] ?? null)!==$op['upstream_no']) ||
                 ($order['type'] ?? null)!==1 || ($order['quantity'] ?? null)!==1 || ($order['days'] ?? null)!==$s['data']['days'] ||
                 ($order['currency'] ?? null)!==$s['data']['currency']) { throw new \UnexpectedValueException('identity_mismatch'); }
             $number=PurchaseApi::identifier($order['orderNo']);

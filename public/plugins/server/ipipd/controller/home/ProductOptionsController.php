@@ -30,9 +30,7 @@ class ProductOptionsController extends BaseController
             }
             StockSync::refreshProduct((int)$id);
             $product=Db::name('product')->where('id',(int)$id)->find();
-            if (!$product || ((int)$product['stock_control']===1 && (int)$product['qty']<1)) {
-                throw new \DomainException('商品当前无库存');
-            }
+            if (!$product) throw new \DomainException('商品暂不可用');
             $resource=json_decode($mapping['resource'],true);
             if (!is_array($resource)) throw new \DomainException('商品配置无效');
             $grouped=ProductGroup::isGrouped($resource);
@@ -40,7 +38,8 @@ class ProductOptionsController extends BaseController
             foreach($required as $field)if(!array_key_exists($field,$resource))throw new \DomainException('商品配置无效');
             $cacheKey='ipipd_public_options_v1_'.hash('sha256',(int)$id."\n".$mapping['resource']."\n".(string)($product['update_time']??''));
             $options=Cache::get($cacheKey);
-            $client=ServerProvider::client((int)$mapping['server_id']);
+            $client=null;
+            try { $client=ServerProvider::client((int)$mapping['server_id']); } catch (\Throwable $ignored) {}
             $ispTypes=Cache::get($cacheKey.'_isp_types');
             if (!is_array($ispTypes)) {
                 $ispTypes=[];
@@ -48,8 +47,22 @@ class ProductOptionsController extends BaseController
                     $byType=[];
                     foreach(ProductGroup::variants($resource) as $variant) {
                         $variantResource=ProductGroup::resourceForVariant($resource,$variant);
-                        try{$variantOptions=LineOptions::forVariant($client,$variantResource);}
-                        catch(\Throwable $ignored){$variantOptions=[];}
+                        try{
+                            if (!$client) throw new \DomainException('upstream unavailable');
+                            $variantOptions=LineOptions::forVariant($client,$variantResource);
+                        }
+                        catch(\Throwable $ignored){
+                            // The imported route remains selectable while the
+                            // upstream catalogue is temporarily unavailable.
+                            $variantOptions=[[
+                                'tag'=>$variant['tag'],
+                                'tag_name'=>$variant['tag'],
+                                'line_id'=>'',
+                                'line_name'=>$variant['tag'],
+                                'available_count'=>$variant['available_count'],
+                                'cidrs'=>[],
+                            ]];
+                        }
                         foreach($variantOptions as $option) {
                             $option['variant_key']=$variant['key'];
                             $option['business_type']=$variant['businessType'];
@@ -67,10 +80,16 @@ class ProductOptionsController extends BaseController
                     foreach ([1,2] as $ispType) {
                         $typeResource=$resource; $typeResource['ispType']=$ispType;
                         try {
+                            if (!$client) throw new \DomainException('upstream unavailable');
                             $typeOptions=LineOptions::forResource($client,$typeResource);
                             if ($typeOptions) $ispTypes[]=['isp_type'=>$ispType,
                                 'isp_name'=>$ispType===2?'原生 IP':'广播 IP','options'=>$typeOptions];
-                        } catch (\Throwable $ignored) { }
+                        } catch (\Throwable $ignored) {
+                            $ispTypes[]=['isp_type'=>$ispType,'isp_name'=>$ispType===2?'原生 IP':'广播 IP','options'=>[[
+                                'tag'=>$typeResource['tag'],'tag_name'=>$typeResource['tag'],'line_id'=>'',
+                                'line_name'=>$typeResource['tag'],'available_count'=>(int)$mapping['available_count'],'cidrs'=>[],
+                            ]]];
+                        }
                     }
                 }
                 Cache::set($cacheKey.'_isp_types',$ispTypes,30);

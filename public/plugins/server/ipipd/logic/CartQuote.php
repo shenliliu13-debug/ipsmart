@@ -1,8 +1,7 @@
 <?php
 namespace server\ipipd\logic;
 use think\facade\Db;
-use server\ipipd\lib\ApiClient;
-use server\ipipd\lib\LineOptions;
+use server\ipipd\lib\CatalogRules;
 use server\ipipd\lib\ProductGroup;
 
 /** Native cart contract. New purchases and renewals use the native product price. */
@@ -10,9 +9,9 @@ class CartQuote
 {
     public function calculate(array $params)
     {
-        // Native product visibility, price and stock are the sales controls.
-        // Fulfillment and credential-encryption gates apply only later, before
-        // payment/procurement, so they must never block adding to the cart.
+        // Native product visibility and price are the sales controls. Fulfillment,
+        // inventory, credential-encryption and upstream availability apply only
+        // later, so they must never block adding to the cart or paying a valid bill.
         $id=$params['product']['id'] ?? null;
         $qty=$params['qty'] ?? null;
         $days=$params['custom']['days'] ?? null;
@@ -21,17 +20,19 @@ class CartQuote
             !in_array($qty,[1,'1'],true) || ($days!==null && !in_array($days,[30,60,90,'30','60','90'],true)) ||
             !in_array($scene,['buy','cal_price'],true)) { throw new \DomainException('仅支持每次一个实例的新购'); }
         $productId=(int)$id;
-        StockSync::refreshProduct($productId);
+        // Inventory refresh is best-effort. A cached sold-out state must not make
+        // cart construction fail, and an upstream outage must not block checkout
+        // for an already published local product.
+        try { StockSync::refreshProduct($productId); } catch (\Throwable $e) {}
         $product=Db::name('product')->where('id',$productId)->find();
         $mapping=Db::name('module_ipipd_product')->where('product_id',$productId)->find();
         if (!$product || !$mapping || $product['type']!=='server' || (int)$product['rel_id']!==(int)$mapping['server_id'] ||
             $product['pay_type']!=='recurring_prepayment' || (int)$product['auto_setup']!==0 ||
-            (int)$product['natural_month_prepaid']!==0 || (int)$product['hidden']!==0 ||
-            ((int)$product['stock_control']===1 && (int)$product['qty']<1)) { throw new \DomainException('商品尚未发布或计费配置不支持'); }
+            (int)$product['natural_month_prepaid']!==0 || (int)$product['hidden']!==0) {
+            throw new \DomainException('商品尚未发布或计费配置不支持');
+        }
         $server=Db::name('server')->where('id',$mapping['server_id'])->find();
-        $source=Db::name('module_ipipd_source')->where('server_id',$mapping['server_id'])->find();
-        if (!$server || !$source || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
-            hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$source['fingerprint']) { throw new \DomainException('上游接口配置已变化'); }
+        if (!$server || $server['module']!=='ipipd') { throw new \DomainException('上游接口配置不存在'); }
         $mappingResource=json_decode($mapping['resource'],true);
         if (!is_array($mappingResource) || !isset($mappingResource['countryCode'],$mappingResource['cityCode'])) {
             throw new \DomainException('IPIPD 商品资源映射无效');
@@ -75,9 +76,11 @@ class CartQuote
             if (!is_scalar($custom['ipipd_cidr'])) throw new \DomainException('网段配置参数无效');
             $cidr=trim((string)$custom['ipipd_cidr']);
         }
-        // Validate the browser choice against the current upstream line/CIDR
-        // catalogue. This is read-only and does not reserve or purchase stock.
-        $selected=LineOptions::selected(new ApiClient($server['url'],$server['username'],aes_password_decode($server['password'])), $selectedResource, $lineTag, $cidr);
+        $lineTag=CatalogRules::code($lineTag);
+        if ($cidr!=='' && !preg_match('/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/D',$cidr)) {
+            throw new \DomainException('网段配置参数无效');
+        }
+        $selected=['tag'=>$lineTag,'line_id'=>'','cidr'=>$cidr];
         // Deliberately omit discount: returning a zero-valued module discount
         // tells IDCsmart that client-level discounts were already calculated.
         return ['price'=>$price,'renew_price'=>$price,'base_price'=>$price,'base_renew_price'=>$price,

@@ -10,10 +10,10 @@ if (!Db::query("SHOW TABLES LIKE 'fixture_plugin'")) {
     Db::execute(str_replace('`idcsmart_plugin`','`fixture_plugin`',$match[0]));
 }
 class FakeRenewalGateway implements \server\ipipd\lib\RenewalGateway {
-    public $calls=0,$lost=false,$conflict=false,$failure=false,$preflightFail=false,$callback=null,$empty=false,$writes=true,$orders=[];
+    public $calls=0,$lost=false,$conflict=false,$failure=false,$preflightFail=false,$preflightUnavailable=false,$callback=null,$empty=false,$writes=true,$orders=[];
     public function fingerprint(){return hash('sha256',"https://api-sandbox.ipipd.com\nfixture-app");}
     public function canSubmit(){return $this->writes;}
-    public function preflight(array $s){if($this->preflightFail)throw new UnexpectedValueException('unknown autoRenew');}
+    public function preflight(array $s){if($this->preflightUnavailable)throw new RuntimeException('upstream unavailable');if($this->preflightFail)throw new UnexpectedValueException('unknown autoRenew');}
     public function renew(array $s,$external){
         if(!$this->writes)throw new DomainException('disabled');$this->calls++;
         $number='RENEW'.bin2hex(random_bytes(8));
@@ -82,16 +82,18 @@ foreach(['failure','conflict','missing','refund','lease','rollback'] as $kind){
         eqP(renewStateP($r['id'])==='delivered',false);
     });
 }
-$test('Y05: preflight, ownership, repricing and expiry reject before creating bills',function()use($service,$gateway,$clock){
+$test('Y05: ownership and repricing reject bills while upstream preflight is deferred',function()use($service,$gateway,$clock){
     list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);$count=(int)Db::name('order')->count();
     rejectP(function()use($s,$h){$s->create($h,8,30,renewKeyP(),'20.00');});
     rejectP(function()use($s,$h){$s->create($h,7,30,renewKeyP(),'0.01');});
-    $g->preflightFail=true;rejectP(function()use($s,$h){$s->create($h,7,30,renewKeyP(),'20.00');});
-    eqP((int)Db::name('order')->count(),$count);eqP($g->calls,0);
+    $g->preflightFail=true;$g->writes=false;
+    $r=$s->create($h,7,30,renewKeyP(),'20.00');
+    eqP((int)Db::name('order')->count(),$count+1);eqP($g->calls,0);eqP(renewStateP($r['id']),'unpaid');
+    eqP($s->beforePay($r['order_id']),null);
 });
-$test('Y06: unpaid invoice tampering or gate closure cannot reach renewal write',function()use($service,$gateway,$clock){
+$test('Y06: valid renewal can be paid while upstream writes are closed; tampering still fails closed',function()use($service,$gateway,$clock){
     list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);$r=$s->create($h,7,30,renewKeyP(),'20.00');
-    $g->writes=false;rejectP(function()use($s,$r){$s->beforePay($r['order_id']);});$g->writes=true;
+    $g->writes=false;eqP($s->beforePay($r['order_id']),null);
     Db::name('order')->where('id',$r['order_id'])->update(['amount'=>'0.01','amount_unpaid'=>'0.01']);
     rejectP(function()use($s,$r){$s->beforePay($r['order_id']);});renewPaidP($s,$r);eqP(renewStateP($r['id']),'manual_review');$s->step($r['id']);eqP($g->calls,0);
 });
@@ -100,13 +102,27 @@ $test('Y07: polling worker repairs missed paid hook independently of customer vi
     Db::name('order')->where('id',$r['order_id'])->update(['status'=>'Paid','amount_unpaid'=>'0.00']);$s->tick();eqP($g->calls,1);
     $clock->now+=200;$s->tick();eqP(renewStateP($r['id']),'delivered');
 });
-$test('Y08: real native credit payment rejects disabled renewal BEFORE credit mutation',function()use($service,$gateway,$clock){
+$test('Y08: real native credit payment succeeds during upstream outage and queues after payment',function()use($service,$gateway,$clock){
     list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);$r=$s->create($h,7,30,renewKeyP(),'20.00');
     putenv('IPIPD_RENEWAL_ENABLED');putenv('IPIPD_RENEWAL_WRITES_ENABLED');
+    Db::name('client')->where('id',7)->update(['credit'=>'99.00']);
     $before=Db::name('client')->where('id',7)->value('credit');
-    $payment=(new \app\common\model\OrderTmpModel())->pay(['id'=>$r['order_id'],'gateway'=>'credit']);
-    eqP($payment['status'],400);eqP(Db::name('client')->where('id',7)->value('credit'),$before);
-    eqP(Db::name('order')->where('id',$r['order_id'])->value('status'),'Unpaid');eqP($g->calls,0);
+    $GLOBALS['ipipd_fixture_credit_enabled']=true;
+    try {
+        $payment=(new \app\common\model\OrderTmpModel())->pay(['id'=>$r['order_id'],'gateway'=>'credit']);
+        eqP($payment['status'],200,$payment['msg'] ?? '');eqP($payment['code'],'Paid');
+        eqP(Db::name('client')->where('id',7)->value('credit'),bcsub($before,'20.00',2));
+        eqP(Db::name('order')->where('id',$r['order_id'])->value('status'),'Paid');eqP($g->calls,0);
+        $s->paid($r['order_id']);eqP(renewStateP($r['id']),'ready');
+    } finally { unset($GLOBALS['ipipd_fixture_credit_enabled']); }
+});
+$test('Y08A: transient preflight failure keeps a paid renewal ready for retry',function()use($service,$gateway,$clock){
+    list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);$r=$s->create($h,7,30,renewKeyP(),'20.00');renewPaidP($s,$r);
+    $g->preflightUnavailable=true;$s->step($r['id']);
+    eqP(renewStateP($r['id']),'ready');eqP($g->calls,0);
+    eqP(Db::name('module_ipipd_renewal')->where('id',$r['id'])->value('last_code'),'SOURCE_CHECK_PENDING');
+    $g->preflightUnavailable=false;$clock->now+=301;$s->step($r['id']);
+    eqP(renewStateP($r['id']),'processing');eqP($g->calls,1);
 });
 $test('Y09: renewal API signs one async single-instance write; default write gate blocks transport',function(){
     $calls=[];$post=function($u,$h,$b)use(&$calls){$calls[]=[$u,$h,$b];return ['status'=>200,'body'=>'{"success":true,"code":"SUCCESS","data":{"orderNo":"RENEW1"}}'];};

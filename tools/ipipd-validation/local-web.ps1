@@ -88,8 +88,8 @@ try {
             if($Action -eq 'Reset') { $env:IPIPD_CREDENTIAL_RESET_ENABLED='1' }
             # Renewal is read/quote only: NEVER set IPIPD_RENEWAL_WRITES_ENABLED here.
             if($Action -eq 'Renewal') { $env:IPIPD_RENEWAL_ENABLED='1' }
-            # Line/cart acceptance exposes quotes and native cart writes, but
-            # deliberately leaves the purchase-write gate closed.
+            # Line/cart acceptance exposes quotes and native cart writes. Paid
+            # orders queue fulfillment; no worker is started by this script.
             if($Action -eq 'Lines') { $env:IPIPD_FULFILLMENT_ENABLED='1' }
             foreach($process in (Find-FixtureProcess $phpExe '127.0.0.1:18731')) {
                 if(!$process.CommandLine.Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing restart.' }

@@ -19,14 +19,26 @@ class RenewalRuntime
     {
         if(!Db::name('order_item')->where('order_id',$orderId)->where('type','ipipd_renew')->find())return;
         try {
-            if(!self::writes())throw new \DomainException('IPIPD 手动续费暂未开放收款');
-            self::service()->beforePay($orderId,configuration('currency_code'));
-        }catch(\Throwable $e){return ['status'=>400,'msg'=>'IPIPD 续费尚不能支付：请核对接口、账单、原有效期和上游自动续费状态；没有发起上游续费。'];}
+            // Financial validation must not depend on the fulfillment feature or
+            // upstream write gates. Never contact upstream from this payment hook.
+            $service=new RenewalService(function () {
+                throw new \DomainException('续费付款检查禁止访问上游');
+            });
+            $service->beforePay($orderId,configuration('currency_code'));
+        }catch(\Throwable $e){return ['status'=>400,'msg'=>'续费账单金额、产品归属或原有效期异常，请刷新后重试'];}
     }
     public static function paid($orderId)
     {
-        if(!self::enabled())return;
-        try{self::service()->paid($orderId);}catch(\Throwable $e){error_log('IPIPD renewal paid bill requires reconciliation');}
+        try {
+            // The paid bill must become a durable local renewal task even when
+            // the upstream is unavailable. The worker checks upstream later.
+            $service=new RenewalService(function () {
+                throw new \DomainException('续费付款入队禁止访问上游');
+            });
+            $service->paid($orderId);
+        } catch(\Throwable $e) {
+            error_log('IPIPD renewal paid bill requires reconciliation');
+        }
     }
     public static function cron()
     {

@@ -13,7 +13,7 @@ class OperationsController extends BaseController
         try {
             $rows=Db::name('module_ipipd_renewal')->field('id,host_id,client_id,order_id,external_no,upstream_no,state,attempts,polls,last_code,notice_state,create_time,update_time')
                 ->order('id','desc')->limit(100)->select()->toArray();
-            return json(['status'=>200,'data'=>['items'=>$rows,'can_bill'=>\server\ipipd\logic\RenewalRuntime::writes()]],200,['Cache-Control'=>'no-store']);
+            return json(['status'=>200,'data'=>['items'=>$rows,'can_bill'=>\server\ipipd\logic\RenewalRuntime::enabled()]],200,['Cache-Control'=>'no-store']);
         }catch(\Throwable $e){return json(['status'=>400,'msg'=>'续费表未就绪或查询失败'],200,['Cache-Control'=>'no-store']);}
     }
     public function index()

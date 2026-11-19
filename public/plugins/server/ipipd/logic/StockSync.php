@@ -39,7 +39,13 @@ class StockSync
     {
         try {
             $productId = (int)$productId;
-            if ($productId < 1 || !self::available()) return self::result();
+            if ($productId < 1) return self::result();
+            // Availability affects fulfillment, not whether a paid order may
+            // exist. Keep imported IPIPD products sellable through upstream
+            // outages and allow the administrator to retry or manually attach
+            // the upstream order later.
+            Db::name('product')->where('id',$productId)->update(['stock_control'=>0,'sync_stock'=>0]);
+            if (!self::available()) return self::result();
             return self::refreshMappings(self::mappings(0, $productId), false);
         } catch (\Throwable $e) {
             error_log('IPIPD product stock sync skipped safely; existing stock was retained.');

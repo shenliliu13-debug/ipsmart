@@ -17,7 +17,7 @@ class RenewalService
     }
     private function now(){return (int)call_user_func($this->clock);}
     private function table(){return Db::name('module_ipipd_renewal');}
-    private function context($hostId,$clientId,$lock=false)
+    private function context($hostId,$clientId,$lock=false,$requireOperational=true)
     {
         if ($clientId<=0 || $hostId<=0) throw new \DomainException('请登录并选择本人的产品');
         $h=Db::name('host')->where('id',$hostId)->where('client_id',$clientId)->lock($lock)->find();
@@ -34,7 +34,8 @@ class RenewalService
         $p=Db::name('product')->where('id',$s['product_id'])->find();
         $server=Db::name('server')->where('id',$s['server_id'])->find();
         if (!$p || $p['type']!=='server' || (int)$p['rel_id']!==(int)$s['server_id'] || (int)$p['auto_setup']!==0 || (int)$p['natural_month_prepaid']!==0 ||
-            !$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0 ||
+            !$server || $server['module']!=='ipipd' ||
+            ($requireOperational && ((int)$server['status']!==1 || (int)$server['upstream_use']!==0)) ||
             hash('sha256',rtrim($server['url'],'/')."\n".$server['username'])!==$s['fingerprint']) throw new \DomainException('商品或上游接口已变化');
         $snapshot=json_decode($s['payload'],true);
         if (!is_array($snapshot)) throw new \DomainException('原购买快照无效');
@@ -98,9 +99,9 @@ class RenewalService
         }
         $s=$this->quote($hostId,$clientId,$days);
         if (!is_string($expectedPrice) || $expectedPrice!==$s['price']) throw new \DomainException('续费价格已变化，请重新报价');
-        $g=$this->gateway($s);
-        if (!$g->canSubmit()) throw new \DomainException('上游续费尚未开放，不能创建收款账单');
-        $g->preflight($s); // Frozen upstream field policy; explicit conflicts fail BEFORE billing.
+        // Upstream status, balance, maintenance and write gates are fulfillment
+        // concerns. They must not prevent a valid local renewal bill from being
+        // created or paid. Preflight runs in step() after payment.
         return Db::transaction(function()use($hostId,$clientId,$days,$key,$s){
             $this->context($hostId,$clientId,true);
             if ($this->quote($hostId,$clientId,$days)!==$s) throw new \DomainException('续费报价或产品状态已变化');
@@ -169,7 +170,7 @@ class RenewalService
             $base[0]['amount']!==$s['price']) throw new \DomainException('续费子项不匹配');
         $net=bcadd($base[0]['amount'],$adjustments,2);
         if(bccomp($net,$minimum,2)<0) throw new \DomainException('续费优惠后实付金额低于采购成本及最低利润，禁止自动续费');
-        list($h,$original,$d)=$this->context($s['host_id'],$s['client_id'],true);
+        list($h,$original,$d)=$this->context($s['host_id'],$s['client_id'],true,false);
         if ($original['fingerprint']!==$s['fingerprint'] || $d['proxy_id']!==$s['proxy_id'] || (int)$d['expires_at']!==($r['state']==='delivered'?$s['expected_expiry']:$s['before_expiry'])) throw new \DomainException('续费实例或有效期已变化');
         return $s;
     }
@@ -180,7 +181,8 @@ class RenewalService
         $s=Db::transaction(function()use($r){if($r['state']!=='unpaid')throw new \DomainException('续费已进入其他流程');return $this->authority($r,false);});
         if($currency!==null && $s['currency']!==$currency)throw new \DomainException('网站币种与续费快照不一致');
         if ($s['before_expiry']<=$this->now()) throw new \DomainException('原有效期已过，请勿支付原续费账单');
-        $g=$this->gateway($s); if(!$g->canSubmit())throw new \DomainException('续费写请求已关闭，暂不能支付'); $g->preflight($s);
+        // Payment validates financial authority only. Upstream availability and
+        // write gates are checked by the post-payment renewal worker.
     }
     public function paid($orderId)
     {
@@ -209,9 +211,25 @@ class RenewalService
             try {
                 if($s['before_expiry']<=$this->now())throw new \DomainException('expired');
                 $g->preflight($s);
+            } catch(\UnexpectedValueException $e) {
+                $this->table()->where('id',$id)->where('state','ready')->where('attempts',0)->update([
+                    'state'=>'manual_review','last_code'=>'UPSTREAM_POLICY_CONFLICT','update_time'=>$this->now()]);
+                return;
+            } catch(\Throwable $e) {
+                // Outage, timeout or temporary account lookup failure keeps the
+                // paid intent ready for the next worker/native Open retry.
+                $this->table()->where('id',$id)->where('state','ready')->where('attempts',0)->update([
+                    'last_code'=>'SOURCE_CHECK_PENDING','next_at'=>$this->now()+300,'update_time'=>$this->now()]);
+                return;
+            }
+            try {
                 $claimed=Db::transaction(function()use($r,$id,$token){$this->authority($r,true);return $this->table()->where('id',$id)->where('state','ready')->where('attempts',0)->update([
                     'state'=>'submitting','attempts'=>1,'lease_token'=>$token,'lease_until'=>$this->now()+120,'submitted_at'=>$this->now(),'next_at'=>$this->now()+120,'update_time'=>$this->now()])===1;});
-            } catch(\Throwable $e){$this->table()->where('id',$id)->where('state','ready')->where('attempts',0)->update(['state'=>'manual_review','last_code'=>'PREFLIGHT_OR_AUTHORITY_REJECTED','update_time'=>$this->now()]);return;}
+            } catch(\Throwable $e) {
+                $this->table()->where('id',$id)->where('state','ready')->where('attempts',0)->update([
+                    'state'=>'manual_review','last_code'=>'AUTHORITY_REJECTED','update_time'=>$this->now()]);
+                return;
+            }
             if(!$claimed)return;
             try {$number=PurchaseApi::identifier($g->renew($s,$r['external_no']));$this->finish($id,$token,'processing','ACCEPTED',['upstream_no'=>$number,'next_at'=>$this->now()+60]);}
             catch(\Throwable $e){$this->finish($id,$token,'uncertain','SUBMIT_UNKNOWN',['next_at'=>$this->now()+60]);}

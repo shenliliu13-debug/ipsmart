@@ -23,7 +23,17 @@ function client_notice($params) { return (new ClientModel())->clientNotice($para
 function request() { return new class { public function ip() { return '127.0.0.1'; } public function remotePort() { return 0; } }; }
 function get_client_id() { return 7; }
 function get_admin_id() { return 0; }
-function update_credit($params) { throw new \RuntimeException('Fixture sentinel: payment guard must run before any credit mutation'); }
+function update_credit($params) {
+    if (!empty($GLOBALS['ipipd_fixture_credit_enabled'])) {
+        $amount=(string)($params['amount'] ?? '');
+        if(!preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount))throw new \RuntimeException('fixture credit amount');
+        $client=\think\facade\Db::name('client')->where('id',(int)($params['client_id'] ?? 0))->find();
+        \think\facade\Db::name('client')->where('id',(int)$client['id'])
+            ->update(['credit'=>bcadd((string)$client['credit'],$amount,2)]);
+        return true;
+    }
+    throw new \RuntimeException('Fixture sentinel: payment guard must run before any credit mutation');
+}
 
 namespace server\ipipd\logic;
 function configuration($key) { return \app\common\model\configuration($key); }

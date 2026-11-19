@@ -15,7 +15,7 @@ class RenewalController extends BaseController
                 return json(['status'=>200,'data'=>['enabled'=>false,'items'=>[]]],200,$headers);
             }
             $service=RenewalRuntime::service(); $client=(int)get_client_id();
-            if($action==='history')$data=['enabled'=>true,'can_bill'=>RenewalRuntime::writes(),'items'=>$service->history((int)$id,$client)];
+            if($action==='history')$data=['enabled'=>true,'can_bill'=>RenewalRuntime::enabled(),'items'=>$service->history((int)$id,$client)];
             else {
                 $body=$this->request->post(); $allowed=$action==='quote'?['days']:['days','request_key','expected_price'];
                 if(array_diff(array_keys($body),$allowed))throw new \DomainException('续费参数无效');

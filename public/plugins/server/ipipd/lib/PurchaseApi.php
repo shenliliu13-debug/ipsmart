@@ -55,10 +55,21 @@ class PurchaseApi implements PurchaseGateway
     {
         $body=['externalOrderNo'=>self::identifier($external),'current'=>0,'size'=>2];
         if ($orderNo!=='') { $body['orderNo']=self::identifier($orderNo); }
+        return $this->lookupOrder($snapshot,$body,$external,$orderNo);
+    }
+    /** Administrator-confirmed reconciliation of an order created in the upstream console. */
+    public function lookupByOrderNo(array $snapshot,$orderNo)
+    {
+        $orderNo=self::identifier($orderNo);
+        return $this->lookupOrder($snapshot,['orderNo'=>$orderNo,'current'=>0,'size'=>2],null,$orderNo);
+    }
+    protected function lookupOrder(array $snapshot,array $body,$external,$orderNo)
+    {
         $orders=$this->singlePage($this->post('/openapi/v2/static/orders',$body));
         if (!$orders) { return null; }
         $order=$orders[0];
-        if (($order['externalOrderNo'] ?? null)!==$external || ($orderNo!=='' && ($order['orderNo'] ?? null)!==$orderNo)) {
+        if (($external!==null && ($order['externalOrderNo'] ?? null)!==$external) ||
+            ($orderNo!=='' && ($order['orderNo'] ?? null)!==$orderNo)) {
             throw new \UnexpectedValueException('order_identity_mismatch');
         }
         $instance=null;
