@@ -11,11 +11,26 @@ class UpdateService
     const DEFAULT_REPO='shenliliu13-debug/ipsmart';
     const MAX_PACKAGE=20971520;
     const LOCK_NAME='ipipd-update.lock';
+    const BACKUP_KEEP=3;
+    const TEMP_MAX_AGE=604800;
 
     public static function currentVersion()
     {
         $meta=(new \server\ipipd\Ipipd())->metaData();
         return (string)($meta['version']??'0.0.0');
+    }
+    public static function maintenance()
+    {
+        $root=defined('IDCSMART_ROOT')?IDCSMART_ROOT:dirname(__DIR__,5) . DIRECTORY_SEPARATOR;
+        $runtime=$root.'runtime'.DIRECTORY_SEPARATOR.'ipipd-update'.DIRECTORY_SEPARATOR;
+        if (!is_dir($runtime)) return ['temporary_removed'=>0,'backups_removed'=>0];
+        $lock=@fopen($runtime.self::LOCK_NAME,'c'); if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) return null;
+        try {
+            return [
+                'temporary_removed'=>self::cleanupTemporary($runtime,self::TEMP_MAX_AGE),
+                'backups_removed'=>self::pruneBackups($runtime,self::BACKUP_KEEP)
+            ];
+        } finally {flock($lock,LOCK_UN);fclose($lock);}
     }
     public static function repo()
     {
@@ -33,7 +48,6 @@ class UpdateService
             throw new \DomainException('GitHub 更新地址无效');
         }
         $assetDownload=($accept==='application/octet-stream'); $ch=curl_init($url); $body='';
-        $backupReady=false;
         try {
             curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>['Accept: '.$accept,'Authorization: Bearer '.self::token(),'User-Agent: IPIPD-IDCsmart-Updater/1.0'],CURLOPT_RETURNTRANSFER=>true,
                 CURLOPT_FOLLOWLOCATION=>!$assetDownload,CURLOPT_MAXREDIRS=>2,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>30]);
@@ -84,6 +98,7 @@ class UpdateService
         $lock=fopen($runtime.self::LOCK_NAME,'c'); if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new \DomainException('已有升级任务正在执行');
         $zip=$runtime.'package-'.$info['version'].'.zip'; $stage=$runtime.'stage-'.$info['version'].'-'.bin2hex(random_bytes(4)); $backup=$runtime.'backup-'.date('YmdHis');
         try {
+            self::cleanupTemporary($runtime,self::TEMP_MAX_AGE);
             $body=self::request($info['asset_url'],'application/octet-stream');
             if (strlen($body)>self::MAX_PACKAGE || hash('sha256',$body)!==$info['digest']) throw new \DomainException('更新包 SHA256 校验失败');
             if (file_put_contents($zip,$body,LOCK_EX)===false) throw new \DomainException('更新包保存失败');
@@ -103,8 +118,8 @@ class UpdateService
             foreach($paths as $relative){$from=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);$to=$backup.DIRECTORY_SEPARATOR.basename($relative);self::copyTree($from,$to);}
             $backupReady=true;
             foreach($paths as $relative){$new=$stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$relative);$live=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);if(!is_dir($new)) throw new \DomainException('更新包缺少必要目录');self::copyTree($new,$live);}
-            @unlink($zip); @rmdir($stage);
-            return ['version'=>$info['version'],'backup'=>str_replace($root,'',$backup)];
+            self::pruneBackups($runtime,self::BACKUP_KEEP);
+            return ['version'=>$info['version'],'backup'=>str_replace($root,'',$backup),'backup_retention'=>self::BACKUP_KEEP];
         } catch (\Throwable $e) {
             if ($backupReady) {
                 foreach(['public/plugins/server/ipipd','public/plugins/addon/ipipd_manager'] as $relative) {
@@ -113,7 +128,53 @@ class UpdateService
                 }
             }
             throw $e;
-        } finally { if (is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);} }
+        } finally {
+            self::removeTree($stage); @unlink($zip);
+            if (is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+        }
+    }
+    private static function pruneBackups($runtime,$keep=self::BACKUP_KEEP)
+    {
+        $entries=@scandir($runtime); if (!is_array($entries)) return 0;
+        $backups=[];
+        foreach($entries as $entry){
+            $name=(string)$entry; if (!preg_match('/^backup-[0-9]{14}$/D',$name)) continue;
+            $path=$runtime.DIRECTORY_SEPARATOR.$name;
+            if (is_link($path) || !is_dir($path) || !self::isCompleteBackup($path)) continue;
+            $backups[]=$name;
+        }
+        rsort($backups,SORT_STRING);
+        $remove=array_slice($backups,(int)$keep); $removed=0;
+        foreach($remove as $name){self::removeTree($runtime.DIRECTORY_SEPARATOR.$name);$removed++;}
+        return $removed;
+    }
+    private static function cleanupTemporary($runtime,$maxAge=self::TEMP_MAX_AGE,$now=null)
+    {
+        $entries=@scandir($runtime); if (!is_array($entries)) return 0;
+        $now=$now===null?time():(int)$now; $cutoff=$now-(int)$maxAge; $removed=0;
+        $version='[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?';
+        foreach($entries as $entry){
+            $name=(string)$entry;
+            $isStage=preg_match('/^stage-'.$version.'-[a-f0-9]{8}$/D',$name)===1;
+            $isPackage=preg_match('/^package-'.$version.'\.zip$/D',$name)===1;
+            $isBackup=preg_match('/^backup-[0-9]{14}$/D',$name)===1;
+            if (!$isStage && !$isPackage && !$isBackup) continue;
+            $path=$runtime.DIRECTORY_SEPARATOR.$name;
+            if (is_link($path) || (($isStage||$isBackup) && !is_dir($path)) || ($isPackage && !is_file($path))) continue;
+            if ($isBackup && self::isCompleteBackup($path)) continue;
+            $mtime=@filemtime($path); if ($mtime===false || (int)$mtime >= $cutoff) continue;
+            if ($isStage||$isBackup) self::removeTree($path); else @unlink($path);
+            $removed++;
+        }
+        return $removed;
+    }
+    private static function isCompleteBackup($path)
+    {
+        foreach(['ipipd','ipipd_manager'] as $name){
+            $child=$path.DIRECTORY_SEPARATOR.$name;
+            if (is_link($child) || !is_dir($child)) return false;
+        }
+        return true;
     }
     private static function copyTree($from,$to)
     {
@@ -123,9 +184,10 @@ class UpdateService
     }
     private static function removeTree($path)
     {
+        if (is_link($path)) return;
         if (!is_dir($path)) return;
         $it=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($path,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
-        foreach($it as $item){if($item->isDir())@rmdir($item->getPathname());else@unlink($item->getPathname());}
+        foreach($it as $item){if($item->isLink())@unlink($item->getPathname());else if($item->isDir())@rmdir($item->getPathname());else @unlink($item->getPathname());}
         @rmdir($path);
     }
 }

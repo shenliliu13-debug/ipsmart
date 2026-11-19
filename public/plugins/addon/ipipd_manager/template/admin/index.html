@@ -123,6 +123,6 @@
   });
   loadTokenStatus();
   check.addEventListener('click',function(){check.disabled=true;status.textContent='正在检查 GitHub Release…';call('GET','update/check').then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;});});
-  apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录，确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
+  apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录；成功后仅保留最近 3 份备份。确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。已保留最近 3 份备份，请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
 })();
 </script>

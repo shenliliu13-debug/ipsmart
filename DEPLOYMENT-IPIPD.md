@@ -5,7 +5,7 @@
 - `public/plugins/server/ipipd`：IPIPD 服务模块，负责接口、目录导入、原生主机同步和只读异常检测。
 - `public/plugins/addon/ipipd_manager`：后台入口插件，负责“IPIPD 上游管理”菜单。
 
-当前版本为 `0.3.12` 开发预览版。新商品使用管理员确认的整组固定价或逐线路利润价直接上架，价格展示和结算沿用 IDCsmart 原生商品能力；同一城市只创建一个商品，利润比例按每条线路自己的上游成本计算，付款前冻结所选线路的真实采购成本。采购、自动交付写入、续费写入和通知按独立运行开关控制。管理页会显示当前模块版本，支持直接加密保存 GitHub 私有仓库只读 Token，并采用卡片化资源管理界面。
+当前版本为 `0.3.13` 开发预览版。新商品使用管理员确认的整组售价直接上架，价格展示和结算沿用 IDCsmart 原生商品能力；同一城市只创建一个商品，利润比例按每条线路自己的上游成本计算，付款前冻结所选线路的真实采购成本。采购、自动交付写入、续费写入和通知按独立运行开关控制。管理页会显示当前模块版本，支持直接加密保存 GitHub 私有仓库只读 Token，并采用卡片化资源管理界面。
 
 ## 部署前
 
@@ -50,7 +50,7 @@ IPIPD_UPDATE_GITHUB_REPO=shenliliu13-debug/ipsmart
 IPIPD_UPDATE_GITHUB_TOKEN=你的只读Token
 ```
 
-登录后台的“IPIPD 上游管理”，点击“检查更新”，确认版本后点击“升级模块”。升级器只处理 `public/plugins/server/ipipd` 和 `public/plugins/addon/ipipd_manager`，会在 `runtime/ipipd-update/backup-*` 保存升级前备份，不会覆盖 IDCsmart 核心、接口密码、订单、模块业务表或后台保存的加密 Token。升级包必须经过 HTTPS、版本和 SHA256 校验；失败时不会标记为升级成功。
+登录后台的“IPIPD 上游管理”，点击“检查更新”，确认版本后点击“升级模块”。升级器只处理 `public/plugins/server/ipipd` 和 `public/plugins/addon/ipipd_manager`，会在 `runtime/ipipd-update/backup-*` 保存升级前备份，不会覆盖 IDCsmart 核心、接口密码、订单、模块业务表或后台保存的加密 Token。升级成功后仅保留最近 3 份完整备份；当前升级的临时目录和 ZIP 无论成功失败都会清理，超过 7 天的历史失败临时文件会在后续升级或后台维护时清理。失败时先回滚两个插件目录，再清理本次临时文件，不裁剪历史备份。升级包必须经过 HTTPS、版本和 SHA256 校验；失败时不会标记为升级成功。
 
 发布新版本时，在 GitHub 创建 Release 并上传符合命名规则的 ZIP。升级后如新增模块表，再点击页面原有的“初始化 / 补建模块表”；该操作只补建，不删除历史数据。
 

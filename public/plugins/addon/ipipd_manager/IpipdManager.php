@@ -6,7 +6,7 @@ use app\common\lib\Plugin;
 class IpipdManager extends Plugin
 {
     public $noNav=true;
-    public $info=['name'=>'IpipdManager','title'=>'IPIPD 上游管理','description'=>'IPIPD 接口配置、目录查询、商品导入和版本升级入口。','author'=>'Local integration','version'=>'0.3.12'];
+    public $info=['name'=>'IpipdManager','title'=>'IPIPD 上游管理','description'=>'IPIPD 接口配置、目录查询、商品导入和版本升级入口。','author'=>'Local integration','version'=>'0.3.13'];
     public function install()
     {
         if (!is_file(WEB_ROOT.'plugins/server/ipipd/Ipipd.php') || !is_file(WEB_ROOT.'plugins/server/ipipd/template/admin/catalog.html')) {

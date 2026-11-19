@@ -13,7 +13,7 @@
 
 ## GitHub 私有仓库升级
 
-后台页面的“检查更新”读取 `shenliliu13-debug/ipsmart` 最新 Release。Release 资产必须命名为 `ipipd-X.Y.Z.zip`。超级管理员可直接在升级卡片中保存具有目标仓库 `Contents: Read-only` 权限的 GitHub Token；Token 使用站点唯一标识派生的密钥加密后写入 `runtime/ipipd-update/github-token.v1`，页面和接口只返回脱敏尾号。仍兼容 `IPIPD_UPDATE_GITHUB_REPO` 和 `IPIPD_UPDATE_GITHUB_TOKEN` PHP-FPM 环境变量。升级前会备份两个 IPIPD 插件目录，校验 GitHub 返回的 SHA256 后才覆盖。
+后台页面的“检查更新”读取 `shenliliu13-debug/ipsmart` 最新 Release。Release 资产必须命名为 `ipipd-X.Y.Z.zip`。超级管理员可直接在升级卡片中保存具有目标仓库 `Contents: Read-only` 权限的 GitHub Token；Token 使用站点唯一标识派生的密钥加密后写入 `runtime/ipipd-update/github-token.v1`，页面和接口只返回脱敏尾号。仍兼容 `IPIPD_UPDATE_GITHUB_REPO` 和 `IPIPD_UPDATE_GITHUB_TOKEN` PHP-FPM 环境变量。升级前会备份两个 IPIPD 插件目录，校验 GitHub 返回的 SHA256 后才覆盖。升级成功后仅保留最近 3 份 `backup-*` 完整备份；当前升级的临时目录和 ZIP 无论成功失败都会清理，超过 7 天的历史失败临时文件会在下一次升级时自动清理。失败时先回滚，再清理本次临时文件，不裁剪历史备份。
 
 ## 使用
 
