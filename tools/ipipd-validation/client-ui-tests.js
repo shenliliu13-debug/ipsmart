@@ -91,6 +91,28 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     p.get('line').children[0].children[0].checked=false; p.get('line').children[1].children[0].checked=true; p.get('line').listeners.change();
     assert.equal(p.get('cidr')._value,''); assert.equal(p.get('cidr').children[0].children[0].checked,true);
   });
+  await test('U05B: profit pricing follows the selected route cost and keeps the native quote in sync',async () => {
+    const normalKey='a'.repeat(64),recommendedKey='b'.repeat(64),quoted=[];
+    const lines=reply({currency_code:'CNY',isp_types:[{isp_type:2,isp_name:'原生 IP',options:[
+      {variant_key:normalKey,business_type:'line',isp_type:2,tag:'NONE',line_name:'普通',available_count:100,sale_price:'30.00',cidrs:[]},
+      {variant_key:recommendedKey,business_type:'line',isp_type:2,tag:'RECOMMENDED',line_name:'推荐',available_count:100,sale_price:'24.00',cidrs:[]}
+    ]}],default_isp_type:2,default_variant_key:normalKey});
+    const p=page('order',{get:async()=>lines,post:async(url,body)=>{
+      quoted.push({url,body});
+      const recommended=body.config_options.ipipd_variant_key===recommendedKey;
+      const price=recommended?'24.00':'30.00';
+      return reply({price,price_total:price,billing_cycle:'30 天'});
+    }});
+    await flush();
+    const lineCards=p.get('line').children;
+    assert.equal(lineCards[0].children[1].children[2].textContent,'¥30.00 / 30 天');
+    assert.equal(lineCards[1].children[1].children[2].textContent,'¥24.00 / 30 天');
+    assert.equal(p.get('price').textContent,'¥30.00 / 30 天');
+    lineCards[0].children[0].checked=false; lineCards[1].children[0].checked=true;
+    p.get('line').listeners.change(); await flush();
+    assert.equal(quoted.at(-1).body.config_options.ipipd_variant_key,recommendedKey);
+    assert.equal(p.get('price').textContent,'¥24.00 / 30 天');
+  });
   await test('U08: anonymous visitors use the public read-only route and keep the native guest-cart flow',async () => {
     const calls=[];
     const lines=reply({options:[{tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE'});

@@ -40,6 +40,28 @@
     if (!Number.isFinite(number) || number <= 0 || number > 999999.99) throw new Error(label + '需在 0.01–999999.99 之间');
     return { number, text: number.toFixed(2) };
   };
+  const saleAtPercent = (cost, percent) => {
+    const sale = Math.ceil((cost * (1 + percent / 100) + Number.EPSILON) * 100) / 100;
+    if (!Number.isFinite(sale) || sale <= 0 || sale > 999999.99) throw new Error('按利润比例计算后的销售价超出允许范围');
+    return sale;
+  };
+  const refreshRowVariantPrices = row => {
+    if (!row || !row.variants) return;
+    let fixed = null;
+    try { fixed = row.price ? parsePrice(row.price.value, '固定价格').number : null; } catch (_) { fixed = null; }
+    for (const variant of row.variants) {
+      if (!variant.priceNode) continue;
+      const cost = parsePrice(variant.upstreamPrice, '线路成本').number;
+      let sale = null;
+      if (!row.preserve && row.pricingMode === 'profit_percent') {
+        try { sale = saleAtPercent(cost, Number(row.pricingValue || 0)); } catch (_) { sale = null; }
+      } else if (!row.preserve && row.pricingMode === 'fixed') {
+        sale = fixed;
+      }
+      variant.priceNode.textContent = '成本 ' + row.currency + ' ' + cost.toFixed(2) +
+        (sale === null ? '' : ' → 售价 ' + row.currency + ' ' + sale.toFixed(2));
+    }
+  };
   const selectedNewRows = () => state.rows.filter(row => !row.tr.hidden && row.checkbox.checked && !row.preserve);
   const applySelectedPricing = () => {
     const rows = selectedNewRows();
@@ -51,15 +73,14 @@
       const percent = Number(raw);
       if (!Number.isFinite(percent) || percent < 0 || percent > 999999) throw new Error('利润比例需在 0–999999% 之间');
       for (const row of rows) {
-        const upstream = parsePrice(row.upstreamPrice, '上游价格');
-        const sale = Math.round((upstream.number * (1 + percent / 100) + Number.EPSILON) * 100) / 100;
-        if (!Number.isFinite(sale) || sale > 999999.99) throw new Error('按利润比例计算后的销售价超出允许范围');
-        values.push([row, sale.toFixed(2), percent.toFixed(2)]);
+        const sales = row.variants.map(variant => saleAtPercent(parsePrice(variant.upstreamPrice, '线路成本').number, percent));
+        values.push([row, Math.min(...sales).toFixed(2), percent.toFixed(2)]);
       }
       for (const [row, sale, value] of values) {
         row.price.value = sale; row.pricingMode = 'profit_percent'; row.pricingValue = value;
+        refreshRowVariantPrices(row);
       }
-      element('pricing-summary').textContent = '已按组内最高成本加 ' + percent.toFixed(2) + '% 设置 ' + rows.length + ' 个新商品组的统一售价。';
+      element('pricing-summary').textContent = '已按每条线路自己的成本加 ' + percent.toFixed(2) + '% 计算售价；商品起售价取组内最低线路售价。';
       return;
     }
     const fixed = parsePrice(element('fixed-price').value, '固定价格');
@@ -70,8 +91,9 @@
     }
     for (const row of values) {
       row.price.value = fixed.text; row.pricingMode = 'fixed'; row.pricingValue = fixed.text;
+      refreshRowVariantPrices(row);
     }
-    element('pricing-summary').textContent = '已将 ' + rows.length + ' 个新商品组的统一售价设置为 ' + state.currency + ' ' + fixed.text + '。';
+    element('pricing-summary').textContent = '已将 ' + rows.length + ' 个新商品组设置为整组固定价 ' + state.currency + ' ' + fixed.text + '。';
   };
   const updateSelectAll = () => {
     const master = element('select-all');
@@ -90,7 +112,7 @@
     previewRequest++;
     state.token = ''; state.rows = []; element('rows').replaceChildren(); element('import').disabled = true;
     element('apply-pricing').disabled = true;
-    element('pricing-summary').textContent = '尚未应用批量计价；新商品默认使用表中“销售价格”。';
+    element('pricing-summary').textContent = '尚未应用批量计价；新商品按各线路成本作为售价。';
     if (clearLocations) { clearInventoryFilters(); element('directory-summary').textContent = '等待当前接口的可用地区摘要。'; }
     updateSelectAll();
   };
@@ -201,6 +223,7 @@
         note.textContent = '已导入，保留自定义名称'; nameCell.appendChild(note);
       }
       const resourceCell = cell();
+      const variantViews = [];
       for (const variant of variants) {
         const tag = directory && directory.tags.find(t => t.code === variant.tag);
         const line = document.createElement('span');
@@ -211,6 +234,10 @@
           '可用 ' + variant.available_count
         ].join(' / ');
         resourceCell.appendChild(line);
+        const priceNode = document.createElement('small');
+        priceNode.className = 'ipipd-variant-price';
+        resourceCell.appendChild(priceNode);
+        variantViews.push({ priceNode });
       }
       resourceCell.setAttribute('title', variants.map(variant => [row.resource.countryCode,row.resource.cityCode,variant.businessType,variant.ispType,variant.tag].join(' / ')).join('\n'));
       cell(String(row.available_count));
@@ -228,7 +255,10 @@
         price.setAttribute('aria-label', '销售价格');
         price.addEventListener('input', () => {
           const current = state.rows.find(item => item.key === row.key);
-          if (current) { current.pricingMode = 'fixed'; current.pricingValue = price.value; }
+          if (current) {
+            current.pricingMode = 'fixed'; current.pricingValue = price.value;
+            refreshRowVariantPrices(current);
+          }
           element('pricing-summary').textContent = '已手工调整该商品组统一售价；确认导入时以本表最终价格为准。';
         });
         priceCell.appendChild(price);
@@ -237,7 +267,8 @@
       }
       const tokens = Array.isArray(row.preview_tokens) ? row.preview_tokens.slice() : (token ? [token] : []);
       const rowExpires = row.expires_at || expires;
-      element('rows').appendChild(tr); state.rows.push({ key: row.key, checkbox, name, preserve, productId: row.existing_product_id, tokens, token: tokens[0] || '', expires: rowExpires, tr,
+      element('rows').appendChild(tr);
+      const rowState = { key: row.key, checkbox, name, preserve, productId: row.existing_product_id, tokens, token: tokens[0] || '', expires: rowExpires, tr,
         countryCode: row.resource.countryCode, cityCode: row.resource.cityCode, countryName, cityName,
         upstreamPrice: upstreamText, currency: rowCurrency, price,
         variants: variants.map(variant => ({
@@ -245,7 +276,10 @@
           availableCount: variant.available_count, upstreamPrice: formatMoney(variant.upstream_price),
           query: { cityCode: row.resource.cityCode, ispType: variant.ispType, tag: variant.tag, businessType: variant.businessType }
         })),
-        pricingMode: 'profit_percent', pricingValue: '0.00' });
+        pricingMode: 'profit_percent', pricingValue: '0.00' };
+      rowState.variants.forEach((variant, index) => { variant.priceNode = variantViews[index] && variantViews[index].priceNode; });
+      state.rows.push(rowState);
+      refreshRowVariantPrices(rowState);
     }
     updateSelectAll();
   };
@@ -381,8 +415,16 @@
     const selected = selectedRows.map(row => {
       if (row.preserve) return { key: row.key, preserve: true };
       const sale = parsePrice(row.price.value, '销售价格');
-      const upstream = parsePrice(row.upstreamPrice, '上游价格');
-      if (sale.number < upstream.number) throw new Error('销售价格不得低于上游价格：' + row.name.value.trim());
+      if (row.pricingMode === 'profit_percent') {
+        const percent = Number(row.pricingValue);
+        for (const variant of row.variants) {
+          const cost = parsePrice(variant.upstreamPrice, '线路成本').number;
+          if (saleAtPercent(cost, percent) < cost) throw new Error('线路销售价格不得低于成本：' + row.name.value.trim());
+        }
+      } else {
+        const upstream = parsePrice(row.upstreamPrice, '上游价格');
+        if (sale.number < upstream.number) throw new Error('固定价格不得低于组内最高成本：' + row.name.value.trim());
+      }
       return { key: row.key, name: row.name.value.trim(), pricing_mode: row.pricingMode || 'fixed', pricing_value: row.pricingValue || sale.text };
     });
     if (!selected.length || selected.length > 100) throw new Error('每批请选择 1–100 个商品组');
@@ -390,8 +432,8 @@
     const confirmation = existing.length
       ? '所选 ' + selected.length + ' 项中有 ' + existing.length + ' 项已经导入（商品 ' +
         existing.map(row => '#' + row.productId).join('、') +
-        '）。是否确认继续？现有名称、价格、分组和上下架状态会保留，不会重复创建商品；新城市商品组按整组统一售价直接上架。'
-      : '确认将 ' + selected.length + ' 个城市商品组导入并直接上架，每个城市只创建一个商品，组内线路共用统一售价？';
+        '）。是否确认继续？现有名称、价格、分组和上下架状态会保留，不会重复创建商品；新城市商品组按线路售价直接上架。'
+      : '确认将 ' + selected.length + ' 个城市商品组导入并直接上架，每个城市只创建一个商品，客户按所选线路结算？';
     if (!window.confirm(confirmation)) return;
     const refreshSelected = selectedRows.some(row => !row.expires || row.expires * 1000 <= Date.now() + 60000);
     for (const row of selectedRows) {
@@ -410,7 +452,7 @@
         for (const variant of row.variants) {
           const freshVariant = freshVariants.get(variant.key);
           if (!freshVariant || formatMoney(freshVariant.upstream_price) !== variant.upstreamPrice) {
-            throw new Error('上游线路已变化，请重新查询并确认统一售价；本次未导入');
+            throw new Error('上游线路已变化，请重新查询并确认线路售价；本次未导入');
           }
         }
         if ((freshCurrency || state.currency) !== row.currency) throw new Error('上游币种已变化，请重新查询后再导入');
@@ -422,7 +464,8 @@
       preview_tokens: previewTokens, product_group_id: element('group').value, client_menu_id: element('menu').value, selected
     });
     message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_published'
-      ? '已创建并上架商品，销售价 ' + item.currency + ' ' + item.price + ' / 30 天' +
+      ? '已创建并上架商品，起售价 ' + item.currency + ' ' + item.price + ' / 30 天' +
+        (item.price_max && Number(item.price_max) > Number(item.price) ? '，最高线路售价 ' + item.currency + ' ' + item.price_max : '') +
         (item.variant_count ? '，含 ' + item.variant_count + ' 条线路' : '') +
         (item.upstream_price ? '（组内最高成本 ' + item.currency + ' ' + item.upstream_price + '）' : '')
       : item.action === 'migrated_preserved' ? '已将旧版单线路商品升级为城市商品组，名称、售价、分组和上下架状态保持不变'

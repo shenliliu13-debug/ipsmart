@@ -36,7 +36,8 @@ class CartQuote
         if (!is_array($mappingResource) || !isset($mappingResource['countryCode'],$mappingResource['cityCode'])) {
             throw new \DomainException('IPIPD 商品资源映射无效');
         }
-        $pricing=ProductPricing::quoteMapped($product,$mapping,$days===null?null:(int)$days); $days=$pricing['days']; $price=$pricing['price'];
+        $pricing=ProductPricing::quoteMapped($product,$mapping,$days===null?null:(int)$days);
+        $days=$pricing['days']; $price=$pricing['price'];
         $custom=$params['custom']??[];
         if (!is_array($custom)) throw new \DomainException('线路配置参数无效');
         $variantKey='';
@@ -49,6 +50,9 @@ class CartQuote
             $selectedResource=ProductGroup::resourceForVariant($mappingResource,$variant);
             $lineTag=$variant['tag'];
             $ispType=(int)$variant['ispType'];
+            // Profit percentage is calculated from the selected route's own
+            // cost. ProductPricing still validates the native product cycle.
+            $price=ProductGroup::salePriceForVariant($mappingResource,$variantKey,$price);
         } else {
             foreach (['businessType','ispType','tag'] as $field) {
                 if(!array_key_exists($field,$mappingResource))throw new \DomainException('IPIPD 商品资源映射无效');

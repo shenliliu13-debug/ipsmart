@@ -139,16 +139,26 @@ function run($test)
         eq(count($repo->products[100]['resource']['variants']),2);
         $clock->now+=601;eq($service->mergePreviews([$b['preview_token'],$a['preview_token']]),$token);eq($service->import($token,2,$selected,2402),$result);eq($repo->createCalls,1);
     });
-    $test('M44: city group uses highest route cost for one profit or fixed price',function () {
+    $test('M44: city group calculates profit from each route and uses minimum as native starting price',function () {
         $variants=[
             ['key'=>str_repeat('a',64),'businessType'=>'line','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>18],
             ['key'=>str_repeat('b',64),'businessType'=>'line','ispType'=>2,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>3074],
             ['key'=>str_repeat('c',64),'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','available_count'=>1595],
         ];
-        $profit=\server\ipipd\lib\ProductGroup::price('profit_percent','100',$variants);
-        eq($profit['cost_basis'],'10.00');eq($profit['sale_price'],'20.00');
+        $profit=\server\ipipd\lib\ProductGroup::price('profit_percent','200',$variants);
+        eq($profit['cost_basis'],'10.00');eq($profit['sale_price'],'24.00');
+        eq($profit['variant_prices'][str_repeat('a',64)],'30.00');
+        eq($profit['variant_prices'][str_repeat('c',64)],'24.00');
         rejects(function()use($variants){\server\ipipd\lib\ProductGroup::price('fixed','9.99',$variants);},'固定价格');
         eq(\server\ipipd\lib\ProductGroup::price('fixed','10.00',$variants)['sale_price'],'10.00');
+    });
+    $test('M44A: selected grouped route resolves its own profit sale price',function () {
+        $resource=['countryCode'=>'USA','cityCode'=>'USANYSNYC','pricing'=>['mode'=>'profit_percent','value'=>'200.00','sale_price'=>'24.00'],'variants'=>[
+            ['key'=>str_repeat('a',64),'businessType'=>'line','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>18],
+            ['key'=>str_repeat('c',64),'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','available_count'=>1595],
+        ]];
+        eq(\server\ipipd\lib\ProductGroup::salePriceForVariant($resource,str_repeat('a',64),'24.00'),'30.00');
+        eq(\server\ipipd\lib\ProductGroup::salePriceForVariant($resource,str_repeat('c',64),'24.00'),'24.00');
     });
     $test('M45: historical route keys remain stable after city grouping',function () {
         $legacy=hash('sha256',json_encode([5,'USANYSNYC','line',2,'NONE']));

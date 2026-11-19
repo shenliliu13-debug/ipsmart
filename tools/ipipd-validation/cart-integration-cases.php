@@ -276,6 +276,38 @@ $test('G16: unknown negative product adjustment is rejected even above the cost 
         cartCleanupP();
     }
 });
+$test('G17: grouped recommendation uses its own 200 percent price at cart and snapshot',function () use ($service) {
+    $cart=cartFixtureP();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
+    $product=\think\facade\Db::name('product')->where('id',5)->find();
+    $recommended=str_repeat('c',64);
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>'24.00','cycle'=>'30 天']);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update([
+            'resource'=>json_encode([
+                'countryCode'=>'USA','cityCode'=>'SFO',
+                'variants'=>[
+                    ['key'=>str_repeat('a',64),'businessType'=>'RESIDENTIAL','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','available_count'=>10],
+                    ['key'=>$recommended,'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','available_count'=>10],
+                ],
+                'pricing'=>['mode'=>'profit_percent','value'=>'200.00','sale_price'=>'24.00'],
+            ]),
+            'prices'=>json_encode([30=>'10.00']),
+        ]);
+        $created=$cart->createCart(['product_id'=>5,'qty'=>1,'config_options'=>['days'=>30,'ipipd_variant_key'=>$recommended]]);
+        if (($created['status'] ?? null)!==200) { throw new RuntimeException(json_encode($created)); }
+        $r=$cart->settle([0]);
+        if (($r['status'] ?? null)!==200) { throw new RuntimeException(json_encode($r)); }
+        eqP($r['data']['amount'],'24.00');
+        $h=$r['data']['host_ids'][0];
+        $snapshot=json_decode(\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
+        eqP($snapshot['unit_price'],'24.00'); eqP($snapshot['upstream_cost'],'8.00'); eqP($snapshot['variant_key'],$recommended);
+    } finally {
+        \think\facade\Db::name('product')->where('id',5)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['resource'=>$mapping['resource'],'prices'=>$mapping['prices']]);
+        cartCleanupP();
+    }
+});
 $test('G14: pre-payment guard accepts a valid frozen bill and rejects missing snapshot or disabled procurement',function () {
     $cart=cartFixtureP();
     try {

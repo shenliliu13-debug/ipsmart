@@ -54,6 +54,7 @@ class ProductOptionsController extends BaseController
                             $option['variant_key']=$variant['key'];
                             $option['business_type']=$variant['businessType'];
                             $option['isp_type']=(int)$variant['ispType'];
+                            $option['sale_price']=ProductGroup::salePriceForVariant($resource,$variant['key'],$product['price']);
                             $byType[(int)$variant['ispType']][]=$option;
                         }
                     }

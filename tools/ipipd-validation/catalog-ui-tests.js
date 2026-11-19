@@ -42,7 +42,9 @@ function page(readyState, confirm = true, failQuery = 0) {
       const city=req.data.countryCode==='CAN'?'CANTOR':'USACALLAX';
       const groupKey=behavior.key||'group-'+city;
       const existing=behavior.newResource || (behavior.existingOnlyOnTag && req.data.tag!==behavior.existingOnlyOnTag)?null:7;
-      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:'35.00',currency:'CNY',variants:[{key:groupKey+'-'+req.data.ispType+'-'+(req.data.tag||'ALL'),businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag,available_count:behavior.zero?0:999,upstream_price:'35.00',currency:'CNY'}]}]});
+      const primary={key:groupKey+'-'+req.data.ispType+'-'+(req.data.tag||'ALL'),businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag,available_count:behavior.zero?0:999,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY'};
+      const variants=behavior.mixedCosts?[primary,{key:groupKey+'-recommended',businessType:'twitter',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:'8.00',currency:'CNY'}]:[primary];
+      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY',variants}]});
     }
     if(req.url.endsWith('/import')) return reply({items:[{product_id:7,action:'preserved'}]});
     throw new Error('unexpected route');
@@ -215,10 +217,23 @@ async function preview(p) {
     p.get('profit-mode').checked=true;p.get('fixed-mode').checked=false;p.get('profit-percent').value='20';
     await p.get('apply-pricing').listeners.click();
     assert.equal(p.get('rows').children[0].children[5].children[0].value,'42.00');
-    assert.match(p.get('pricing-summary').textContent,/20\.00%.*统一售价/);
+    assert.match(p.get('pricing-summary').textContent,/20\.00%.*线路/);
     await p.get('import').listeners.click();
     const selected=p.calls.find(c=>c.url.endsWith('/import')).data.selected[0];
     assert.equal(selected.pricing_mode,'profit_percent');assert.equal(selected.pricing_value,'20.00');
+  });
+  await test('C22D profit percentage uses each route cost and recommendation is 24 at 200 percent',async()=>{
+    const p=page('complete');p.behavior.newResource=true;p.behavior.mixedCosts=true;await preview(p);
+    p.get('profit-mode').checked=true;p.get('fixed-mode').checked=false;p.get('profit-percent').value='200';
+    await p.get('apply-pricing').listeners.click();
+    const row=p.get('rows').children[0];
+    assert.equal(row.children[4].textContent,'CNY 10.00 / 30 天');
+    assert.match(row.children[2].children[1].textContent,/成本 CNY 10\.00 → 售价 CNY 30\.00/);
+    assert.match(row.children[2].children[3].textContent,/成本 CNY 8\.00 → 售价 CNY 24\.00/);
+    assert.equal(row.children[5].children[0].value,'24.00');
+    await p.get('import').listeners.click();
+    const selected=p.calls.find(c=>c.url.endsWith('/import')).data.selected[0];
+    assert.equal(selected.pricing_mode,'profit_percent');assert.equal(selected.pricing_value,'200.00');
   });
   await test('C22B fixed price applies to selected new products and below-upstream prices are blocked',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
@@ -241,11 +256,12 @@ async function preview(p) {
     assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_mode,'fixed');
     assert.equal(p.calls.find(c=>c.url.endsWith('/import')).data.selected[0].pricing_value,'48.88');
     const q=page('complete');q.behavior.newResource=true;await preview(q);
-    q.get('rows').children[0].children[5].children[0].value='34.99';
+    const invalidPrice=q.get('rows').children[0].children[5].children[0];
+    invalidPrice.value='34.99';invalidPrice.listeners.input();
     const before=q.calls.filter(c=>c.url.endsWith('/import')).length;
     await q.get('import').listeners.click();
     assert.equal(q.calls.filter(c=>c.url.endsWith('/import')).length,before);
-    assert.match(q.get('message').textContent,/销售价格不得低于上游价格/);
+    assert.match(q.get('message').textContent,/固定价格不得低于组内最高成本/);
   });
   await test('C23 selected city sends exactly one city-scoped query and stays selected',async()=>{
     const p=page('complete');await preview(p);

@@ -13,6 +13,7 @@
 #ipipd-order .ipipd-choice-text{display:flex;flex-direction:column;line-height:1.35}
 #ipipd-order .ipipd-choice-name{font-weight:600}
 #ipipd-order .ipipd-choice-stock{color:#596579;font-size:13px}
+#ipipd-order .ipipd-choice-price{color:#1458d9;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
 #ipipd-order .ipipd-choice-grid[aria-disabled="true"]{opacity:.62}
 #ipipd-order .ipipd-choice-grid[aria-disabled="true"] .ipipd-choice{cursor:default}
 #ipipd-order .ipipd-choice-loading{display:block;padding:10px 12px;color:#596579;font-weight:400}

@@ -36,6 +36,15 @@ class PurchaseService
         return Db::transaction(function () use ($hostId,$currency,$custom) {
             $host=Db::name('host')->where('id',$hostId)->lock(true)->find();
             if (!$host || $host['status']!=='Unpaid' || (int)$host['is_delete']!==0 || (int)$host['is_sub']!==0 || (int)$host['is_ontrial']!==0) { throw new \DomainException('只接受未付款的独立正式产品'); }
+            // The native after_host_create hook receives the outer settle
+            // payload, not the selected cart row. Recover only the IPIPD line
+            // fields from the host row that native core already persisted.
+            $persisted=json_decode((string)($host['base_config_options'] ?? ''),true);
+            if(is_array($persisted)) {
+                foreach(['ipipd_variant_key','ipipd_isp_type','ipipd_line_tag','ipipd_cidr'] as $field) {
+                    if(!array_key_exists($field,$custom)&&array_key_exists($field,$persisted))$custom[$field]=$persisted[$field];
+                }
+            }
             $existing=$this->table('snapshot')->where('host_id',$hostId)->find();
             if ($existing) { return; } // Never replace an immutable quote with current product settings.
             $order=Db::name('order')->where('id',$host['order_id'])->lock(true)->find();
@@ -48,7 +57,7 @@ class PurchaseService
             $seconds=(int)$host['billing_cycle_time'];
             if (!in_array($seconds,[2592000,5184000,7776000],true)) { throw new \DomainException('仅支持精确 30/60/90 天'); }
             $days=(int)($seconds/86400); $pricing=ProductPricing::quoteMapped($product,$mapping,$days);
-            if ($pricing['price']!==$host['first_payment_amount']) { throw new \DomainException('商品基础售价在报价后发生变化，请重新下单'); }
+            $unitPrice=$pricing['price'];
             $resource=json_decode($mapping['resource'],true);
             if (!is_array($resource)) { throw new \DomainException('资源映射无效'); }
             $mappingResource=$resource;
@@ -60,6 +69,7 @@ class PurchaseService
                 $variantKey=$custom['ipipd_variant_key'];
                 $variant=ProductGroup::variant($mappingResource,$variantKey);
                 $resource=ProductGroup::resourceForVariant($mappingResource,$variant);
+                $unitPrice=ProductGroup::salePriceForVariant($mappingResource,$variantKey,$pricing['price']);
             } else {
                 foreach(['businessType','ispType','tag'] as $field) {
                     if(!array_key_exists($field,$resource))throw new \DomainException('资源映射无效');
@@ -69,6 +79,7 @@ class PurchaseService
                     $resource['ispType']=(int)$custom['ipipd_isp_type'];
                 }
             }
+            if ($unitPrice!==$host['first_payment_amount']) { throw new \DomainException('所选线路售价在报价后发生变化，请重新下单'); }
             $ispType=(int)$resource['ispType'];
             $normalized=CatalogRules::rows((int)$mapping['server_id'],['cityCode'=>$resource['cityCode'],'ispType'=>$resource['ispType'],
                 'tag'=>$resource['tag'],'businessType'=>$resource['businessType']],[array_merge($resource,['availableCount'=>1])]);
@@ -95,7 +106,7 @@ class PurchaseService
                 if ($selected['cidr']!=='') $resource['cidr']=$selected['cidr'];
             }
             $cost=PurchasePricePolicy::costForOrder($mapping,$days,$pricing['price'],$variantKey);
-            $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$pricing['price'],
+            $data=['resource'=>$normalized[0]['resource'],'days'=>$days,'currency'=>$currency,'unit_price'=>$unitPrice,
                 'upstream_cost'=>$cost,'variant_key'=>$variantKey,'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
                 'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>self::FIELD_POLICY];
             // Keep the selected line/CIDR in the immutable purchase snapshot;

@@ -239,12 +239,20 @@
 #ipipd-catalog .ipipd-name-note { display: block; margin-top: 4px; color: #8a96a7; font-size: 10px; }
 #ipipd-catalog .ipipd-group-variant {
   display: block;
-  margin: 0 0 5px;
+  margin: 0 0 2px;
   color: #56677d;
   font-size: 11px;
   line-height: 1.45;
 }
-#ipipd-catalog .ipipd-group-variant:last-child { margin-bottom: 0; }
+#ipipd-catalog .ipipd-variant-price {
+  display: block;
+  margin: 0 0 8px;
+  color: #2563eb;
+  font-size: 10px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+#ipipd-catalog .ipipd-variant-price:last-child { margin-bottom: 0; }
 #ipipd-catalog td:nth-child(5),
 #ipipd-catalog td:nth-child(6) { min-width: 145px; }
 #ipipd-catalog .ipipd-price-input { min-width: 120px; font-variant-numeric: tabular-nums; }

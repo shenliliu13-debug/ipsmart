@@ -38,11 +38,11 @@
       <div><strong>资源预览</strong><span>库存和价格以本次查询结果为准</span></div>
       <span class="ipipd-result-hint">预览有效期 10 分钟</span>
     </div>
-    <p class="ipipd-inline-note">同一城市只生成一个 IDCsmart 商品，组内线路共用一套售价。利润比例和固定价格均按组内最高上游成本校验；确认导入后直接上架。每批最多导入 100 个商品组。</p>
+    <p class="ipipd-inline-note">同一城市只生成一个 IDCsmart 商品，利润比例按每条线路各自的上游成本计算；固定价格作为整组统一价，不得低于组内最高成本。确认导入后直接上架。每批最多导入 100 个商品组。</p>
     <div id="ipipd-pricing-panel" class="ipipd-pricing-panel" aria-label="首次导入计价">
       <div class="ipipd-pricing-intro">
         <strong>首次导入计价</strong>
-        <span>先勾选城市商品组并设置统一售价；已导入商品始终保留原价格。</span>
+        <span>先勾选城市商品组；利润比例逐线路计算，固定价格整组统一。已导入商品始终保留原价格。</span>
       </div>
       <div class="ipipd-pricing-controls">
         <label class="ipipd-pricing-choice">
@@ -63,10 +63,10 @@
         </label>
         <button id="ipipd-apply-pricing" class="ipipd-button" type="button" disabled>应用到已选商品组</button>
       </div>
-      <p id="ipipd-pricing-summary" class="ipipd-pricing-summary" role="status" aria-live="polite">尚未应用批量计价；新商品组默认按组内最高成本作为起售价。</p>
+      <p id="ipipd-pricing-summary" class="ipipd-pricing-summary" role="status" aria-live="polite">尚未应用批量计价；新商品组默认按各线路成本作为售价。</p>
     </div>
     <div class="ipipd-table-wrap">
-      <table><thead><tr><th><label class="ipipd-select-all-label"><input id="ipipd-select-all" type="checkbox" aria-label="全选当前结果" disabled /> 全选</label></th><th>本地商品名称</th><th>组内线路</th><th>库存快照</th><th>组内最高成本</th><th>整组销售价</th></tr></thead><tbody id="ipipd-rows"></tbody></table>
+      <table><thead><tr><th><label class="ipipd-select-all-label"><input id="ipipd-select-all" type="checkbox" aria-label="全选当前结果" disabled /> 全选</label></th><th>本地商品名称</th><th>线路成本与售价</th><th>库存快照</th><th>最高成本</th><th>商品起售价 / 整组固定价</th></tr></thead><tbody id="ipipd-rows"></tbody></table>
     </div>
     <p id="ipipd-selection-summary" role="status" aria-live="polite"></p>
     <button id="ipipd-import" class="ipipd-button ipipd-button-primary" type="button" disabled>确认导入并上架商品</button>
@@ -86,10 +86,10 @@
     <summary>查询与导入规则</summary>
     <div>
       <p>先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。库存不预留，导入不会采购。</p>
-      <p>每个城市只创建一个 IDCsmart 商品，组内所有线路共用同一售价。利润比例按“组内最高上游成本 ×（1 + 比例）”计算并向上取到分；固定价格不得低于组内最高成本。导入后可在商品基本信息继续改价；重复导入不会覆盖人工价格。</p>
+      <p>每个城市只创建一个 IDCsmart 商品。利润比例按每条线路自己的上游成本计算并向上取到分，客户选择哪条线路就按哪条线路的售价结算；商品原生起售价取组内最低线路售价。固定价格作为整组统一价，不得低于组内最高成本。重复导入不会覆盖人工价格。</p>
       <p>栏目未指定商品范围时，会显示该模块的全部已购产品，并始终按客户隔离。</p>
     </div>
   </details>
   <button id="ipipd-stop" type="button" hidden>停止查询</button>
 </section>
-<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261118-city-group-v2"></script>
+<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261118-line-pricing-v1"></script>

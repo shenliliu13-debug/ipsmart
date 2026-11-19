@@ -110,27 +110,80 @@ final class ProductGroup
         return $cost;
     }
 
+    /**
+     * Resolve the sale price for the exact route selected by the customer.
+     * Profit percentage is a per-route rule; fixed pricing remains one native
+     * group price and therefore must cover the most expensive route.
+     */
+    public static function salePriceForVariant(array $resource, $variantKey, $nativePrice = null)
+    {
+        $variant = self::variant($resource, $variantKey);
+        $pricing = $resource['pricing'] ?? null;
+        if (!is_array($pricing) || !in_array($pricing['mode'] ?? null, ['profit_percent', 'fixed'], true)) {
+            if ($nativePrice === null) throw new \DomainException('商品组计价规则缺失');
+            return CatalogRules::salePrice($nativePrice);
+        }
+        if ($pricing['mode'] === 'profit_percent') {
+            return self::priceForCost($variant['upstream_cost'], self::percent($pricing['value'] ?? null));
+        }
+        $fixed = $nativePrice !== null
+            ? CatalogRules::salePrice($nativePrice)
+            : CatalogRules::salePrice($pricing['sale_price'] ?? null);
+        $maximum = self::maxCost(self::variants($resource));
+        if (bccomp($fixed, $maximum, 2) < 0) {
+            throw new \DomainException('整组固定价格低于组内最高的上游成本');
+        }
+        return $fixed;
+    }
+
     public static function price($mode, $value, array $variants)
     {
         $cost = self::maxCost($variants);
+        $variantPrices = [];
         if ($mode === 'profit_percent') {
             $percent = self::percent($value);
-            $factor = bcadd('1', bcdiv($percent, '100', 8), 8);
-            $sale = bcmul($cost, $factor, 8);
-            $sale = self::ceilMoney($sale);
+            foreach ($variants as $variant) {
+                if (!is_array($variant)) throw new \DomainException('商品线路配置格式异常');
+                $key = $variant['key'] ?? null;
+                if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D', $key)) {
+                    throw new \DomainException('商品线路缺少稳定标识');
+                }
+                $variantPrices[$key] = self::priceForCost(
+                    CatalogRules::upstreamPrice($variant['upstream_cost'] ?? null),
+                    $percent
+                );
+            }
         } elseif ($mode === 'fixed') {
             $sale = CatalogRules::salePrice($value);
             if (bccomp($sale, $cost, 2) < 0) {
                 throw new \DomainException('固定价格不得低于商品组内最高的上游成本');
             }
+            foreach ($variants as $variant) {
+                if (!is_array($variant)) throw new \DomainException('商品线路配置格式异常');
+                $key = $variant['key'] ?? null;
+                if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D', $key)) {
+                    throw new \DomainException('商品线路缺少稳定标识');
+                }
+                $variantPrices[$key] = $sale;
+            }
         } else {
             throw new \DomainException('请选择利润比例或固定价格');
         }
+        $startingPrice = null;
+        foreach ($variantPrices as $variantPrice) {
+            if ($startingPrice === null || bccomp($variantPrice, $startingPrice, 2) < 0) {
+                $startingPrice = $variantPrice;
+            }
+        }
+        if ($startingPrice === null) throw new \DomainException('商品线路配置为空');
         return [
             'mode'=>$mode,
             'value'=>$mode === 'profit_percent' ? self::percent($value) : $sale,
-            'sale_price'=>$sale,
+            // IDCsmart only has one native starting price. The actual selected
+            // route price is resolved by salePriceForVariant().
+            'sale_price'=>$startingPrice,
             'cost_basis'=>$cost,
+            'variant_prices'=>$variantPrices,
         ];
     }
 
@@ -163,6 +216,12 @@ final class ProductGroup
         }
         $parts = explode('.', $raw);
         return $parts[0].'.'.str_pad($parts[1] ?? '', 2, '0');
+    }
+
+    private static function priceForCost($cost, $percent)
+    {
+        $factor = bcadd('1', bcdiv($percent, '100', 8), 8);
+        return self::ceilMoney(bcmul(CatalogRules::upstreamPrice($cost), $factor, 8));
     }
 
     private static function stock($value)

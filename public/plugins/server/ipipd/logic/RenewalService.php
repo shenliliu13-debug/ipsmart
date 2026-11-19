@@ -1,6 +1,7 @@
 <?php
 namespace server\ipipd\logic;
 use think\facade\Db;
+use server\ipipd\lib\ProductGroup;
 use server\ipipd\lib\PurchaseApi;
 use server\ipipd\lib\RenewalGateway;
 use server\ipipd\lib\RenewalRules;
@@ -50,12 +51,19 @@ class RenewalService
         $mapping=Db::name('module_ipipd_product')->where('product_id',$s['product_id'])->where('server_id',$s['server_id'])->find();
         if (!$mapping) throw new \DomainException('缺少商品资源映射');
         $pricing=ProductPricing::quoteMapped($product,$mapping,$days);
-        $cost=PurchasePricePolicy::costForOrder($mapping,$days,$pricing['price']);
+        $mappingResource=json_decode($mapping['resource'],true);
+        if (!is_array($mappingResource)) throw new \DomainException('商品资源映射无效');
+        $variantKey=is_string($original['variant_key'] ?? null) ? $original['variant_key'] : '';
+        $price=$pricing['price'];
+        if ($variantKey!=='' && ProductGroup::isGrouped($mappingResource)) {
+            $price=ProductGroup::salePriceForVariant($mappingResource,$variantKey,$price);
+        }
+        $cost=PurchasePricePolicy::costForOrder($mapping,$days,$price,$variantKey);
         $expected=(int)$d['expires_at']+$days*86400;
         if ($expected>2147483647) throw new \DomainException('到期时间超出系统支持范围');
         return ['host_id'=>$hostId,'client_id'=>$clientId,'product_id'=>(int)$s['product_id'],'server_id'=>(int)$s['server_id'],
             'fingerprint'=>$s['fingerprint'],'proxy_id'=>$d['proxy_id'],'resource'=>$original['resource'],'currency'=>$original['currency'],
-            'days'=>$days,'price'=>$pricing['price'],'before_expiry'=>(int)$d['expires_at'],'expected_expiry'=>$expected,'ip'=>$d['ip'],'port'=>(int)$d['port'],
+            'days'=>$days,'price'=>$price,'before_expiry'=>(int)$d['expires_at'],'expected_expiry'=>$expected,'ip'=>$d['ip'],'port'=>(int)$d['port'],
             'upstream_cost'=>$cost,'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
             'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>RenewalRules::FIELD_POLICY];
     }

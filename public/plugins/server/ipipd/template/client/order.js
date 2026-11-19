@@ -39,14 +39,19 @@
       ipipd_cidr:valueOf(cidr)
     }};
   }
-  function choice(group, name, value, titleText, stock, checked) {
+  function choice(group, name, value, titleText, stock, checked, price) {
     var card = document.createElement('label'); card.className = 'ipipd-choice';
     var input = document.createElement('input'); input.type = 'radio'; input.name = name; input.value = value;
     input.checked = !!checked;
     var text = document.createElement('span'); text.className = 'ipipd-choice-text';
     var title = document.createElement('span'); title.className = 'ipipd-choice-name'; title.textContent = titleText || '随机分配';
     var count = document.createElement('span'); count.className = 'ipipd-choice-stock'; count.textContent = stock === null ? '' : '可用：' + stock;
-    text.appendChild(title); if (stock !== null) text.appendChild(count); card.appendChild(input); card.appendChild(text); group.appendChild(card);
+    var amount = document.createElement('span'); amount.className = 'ipipd-choice-price';
+    amount.textContent = price !== undefined && price !== null && Number(price) > 0
+      ? currencyLabel() + Number(price).toFixed(2) + ' / 30 天'
+      : '';
+    text.appendChild(title); if (stock !== null) text.appendChild(count); if (amount.textContent) text.appendChild(amount);
+    card.appendChild(input); card.appendChild(text); group.appendChild(card);
   }
   function clearGroup(group) { group.replaceChildren(); group._value = ''; }
   function populateResource(data) {
@@ -85,7 +90,7 @@
       var tag = item.tag;
       var title = item.line_name || item.tag_name || tag;
       var key = item.variant_key || tag;
-      choice(line, 'ipipd-line', key, title, item.available_count, key === current);
+      choice(line, 'ipipd-line', key, title, item.available_count, key === current, item.sale_price);
     });
     var defaultKey = data.default_variant_key && options.some(function (item) { return (item.variant_key || item.tag) === data.default_variant_key; })
       ? data.default_variant_key

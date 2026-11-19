@@ -365,6 +365,13 @@ class CatalogService
                 } else {
                     $pricing=ProductGroup::price($options['pricing_mode'],$options['pricing_value'],$storedVariants);
                 }
+                foreach($storedVariants as &$storedVariant) {
+                    if(!isset($pricing['variant_prices'][$storedVariant['key']])) {
+                        throw new \DomainException('商品线路售价计算不完整，未导入');
+                    }
+                    $storedVariant['sale_price']=$pricing['variant_prices'][$storedVariant['key']];
+                }
+                unset($storedVariant);
                 $item['resource']=[
                     'countryCode'=>CatalogRules::code((string)$item['resource']['countryCode']),
                     'cityCode'=>CatalogRules::code((string)$item['resource']['cityCode']),
@@ -373,6 +380,10 @@ class CatalogService
                 ];
                 $item['upstream_price']=$pricing['cost_basis'];
                 $item['sale_price']=$pricing['sale_price'];
+                $priceMaximum=null;
+                foreach($pricing['variant_prices'] as $variantPrice) {
+                    if($priceMaximum===null||bccomp($variantPrice,$priceMaximum,2)>0)$priceMaximum=$variantPrice;
+                }
                 $item['currency']=$currency;
                 $item['prices']=[30=>$pricing['cost_basis']];
                 $item['available_count']=(int)$item['available_count'];
@@ -388,7 +399,7 @@ class CatalogService
                     ]);
                     $result[]=['key'=>$key,'product_id'=>(int)$existing['product_id'],'action'=>'migrated_preserved',
                         'price'=>$item['sale_price'],'upstream_price'=>$item['upstream_price'],'currency'=>$item['currency'],
-                        'variant_count'=>count($storedVariants)];
+                        'price_max'=>$priceMaximum,'variant_count'=>count($storedVariants)];
                     continue;
                 }
                 $productId=$this->repo->createProduct($item);
@@ -396,7 +407,7 @@ class CatalogService
                     'resource'=>$item['resource'],'prices'=>$item['prices'],'available_count'=>$item['available_count']]);
                 $result[]=['key'=>$key,'product_id'=>$productId,'action'=>'created_published',
                     'price'=>$item['sale_price'],'upstream_price'=>$item['upstream_price'],'currency'=>$item['currency'],
-                    'variant_count'=>count($storedVariants)];
+                    'price_max'=>$priceMaximum,'variant_count'=>count($storedVariants)];
             }
             $data=['items'=>$result];
             if ($menuId) { $data['client_menu']=$this->repo->attachClientMenu($this->serverId,array_column($result,'product_id'),$menuId); }
