@@ -3,6 +3,7 @@ namespace server\ipipd\logic;
 
 use app\common\model\ProductModel;
 use server\ipipd\lib\CatalogRepository;
+use server\ipipd\lib\ProductGroup;
 use think\facade\Db;
 
 class ThinkCatalogRepository implements CatalogRepository
@@ -65,11 +66,15 @@ class ThinkCatalogRepository implements CatalogRepository
     {
         $group=Db::name('product_group')->where('id',$item['product_group_id'])->where('parent_id','>',0)->find();
         if (!$group || in_array($group['type'] ?? '',['domain','ssl'],true)) { throw new \InvalidArgumentException('请选择普通二级商品分组'); }
-        $upstreamPrice=\server\ipipd\lib\CatalogRules::upstreamPrice($item['upstream_price'] ?? null);
-        $salePrice=\server\ipipd\lib\CatalogRules::salePrice($item['sale_price'] ?? $upstreamPrice);
-        if (bccomp($salePrice,$upstreamPrice,2)<0) {
-            throw new \DomainException('销售价格不得低于上游价格，未导入');
-        }
+        $resource=$item['resource'] ?? null;
+        if (!is_array($resource)) { throw new \DomainException('商品线路配置缺失，未导入'); }
+        // Profit pricing is calculated per route. The native starting price is
+        // the cheapest route price and may legitimately be below the group's
+        // most expensive upstream cost. Validate every route against its own
+        // cost instead of comparing the starting price with the maximum cost.
+        $pricing=ProductGroup::pricing($resource);
+        $upstreamPrice=\server\ipipd\lib\CatalogRules::upstreamPrice($pricing['cost_basis']);
+        $salePrice=\server\ipipd\lib\CatalogRules::salePrice($pricing['sale_price']);
         $currency=\server\ipipd\lib\CatalogRules::currency($item['currency'] ?? '');
         $siteCurrency=(string)configuration('currency_code');
         if ($siteCurrency==='' || strtoupper($siteCurrency)!==$currency) {

@@ -104,12 +104,51 @@ class PurchaseApi implements PurchaseGateway
         $headers=['Accept: application/json','Content-Type: application/json','X-API-AppId: '.$this->app,
             'X-API-Timestamp: '.$time,'X-API-Nonce: '.$nonce,'X-API-Signature: '.hash_hmac('sha256','POST'.$path.$time.$nonce.$body,$this->secret)];
         try { $reply=call_user_func($this->transport,$this->url.$path,$headers,$body); }
-        catch (\Throwable $e) { throw new \DomainException('上游请求结果未知，请查单核实'); }
-        if (!is_array($reply) || ($reply['status'] ?? null)!==200 || !is_string($reply['body'] ?? null) || strlen($reply['body'])>2097152) { throw new \DomainException('上游请求结果未知，请查单核实'); }
+        catch (\DomainException $e) {
+            // Transport methods only expose fixed, safe messages. Keeping them
+            // lets the administrator distinguish a timeout or TLS problem from
+            // an upstream business response without exposing request details.
+            if (strpos($e->getMessage(),'IPIPD ')!==0) {
+                throw new \DomainException('IPIPD 请求结果未知，请稍后重试或查单核实');
+            }
+            throw $e;
+        }
+        catch (\Throwable $e) { throw new \DomainException('IPIPD 请求结果未知，请稍后重试或查单核实'); }
+        if (!is_array($reply) || !is_string($reply['body'] ?? null)) {
+            throw new \DomainException('IPIPD 响应格式异常，请核对接口配置和服务器时间');
+        }
+        if (strlen($reply['body'])>2097152) {
+            throw new \DomainException('IPIPD 响应超过安全上限，未继续处理');
+        }
         $json=json_decode($reply['body'],true,64,JSON_BIGINT_AS_STRING);
-        if (!is_array($json) || ($json['success'] ?? null)!==true || ($json['code'] ?? null)!=='SUCCESS' || !array_key_exists('data',$json)) {
-            // A rejected/invalid create response is conservatively uncertain until authoritative lookup.
-            throw new \DomainException('上游业务结果待核实');
+        $status=(int)($reply['status'] ?? 0);
+        if (in_array($status,[401,403],true)) {
+            throw new \DomainException('IPIPD 鉴权失败，请检查接口 AppId、AppSecret 和服务器时间');
+        }
+        if ($status===429) {
+            throw new \DomainException('IPIPD 请求过于频繁，请稍后重试');
+        }
+        if ($status>=500) {
+            throw new \DomainException('IPIPD 服务暂时异常（HTTP '.$status.'），请稍后重试');
+        }
+        if (is_array($json) && ($json['success'] ?? null)===false &&
+            is_string($json['code'] ?? null) && $json['code']!=='' &&
+            is_string($json['message'] ?? null)) {
+            // A valid documented business rejection proves the create request
+            // was not accepted. Surface only a fixed safe classification; never
+            // expose arbitrary upstream text to the administrator.
+            $evidence=$json['code'].' '.$json['message'];
+            $safeCode=preg_match('/INSUFF|BALANCE|余额|资金/i',$evidence) ? 'UPSTREAM_INSUFFICIENT_BALANCE' : 'UPSTREAM_REJECTED';
+            throw new PurchaseRejectedException($safeCode);
+        }
+        if ($status!==200) {
+            throw new \DomainException('IPIPD HTTP 请求失败（状态 '.$status.'），请稍后重试');
+        }
+        if (!is_array($json) || ($json['success'] ?? null)!==true ||
+            ($json['code'] ?? null)!=='SUCCESS' || !array_key_exists('data',$json)) {
+            // Timeouts, server errors and malformed/ambiguous responses require
+            // authoritative lookup and must never be retried as a new order.
+            throw new \DomainException('IPIPD 响应内容异常，请核对接口配置和服务器时间');
         }
         return $json['data'];
     }
@@ -121,7 +160,12 @@ class PurchaseApi implements PurchaseGateway
                 CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,
                 CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>20,
                 CURLOPT_WRITEFUNCTION=>function ($h,$chunk) use (&$response) { if (strlen($response)+strlen($chunk)>2097152) { return 0; } $response.=$chunk; return strlen($chunk); }]);
-            if (curl_exec($ch)===false) { throw new \DomainException('transport_failed'); }
+            if (curl_exec($ch)===false) {
+                if (curl_errno($ch)===CURLE_OPERATION_TIMEDOUT) {
+                    throw new \DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');
+                }
+                throw new \DomainException('IPIPD 连接失败；请检查服务器网络、DNS 和证书');
+            }
             return ['status'=>(int)curl_getinfo($ch,CURLINFO_HTTP_CODE),'body'=>$response];
         } finally { curl_close($ch); }
     }

@@ -198,6 +198,18 @@ final class ProductGroup
         if (CatalogRules::salePrice($pricing['sale_price']) !== $recalculated['sale_price']) {
             throw new \DomainException('商品组售价与当前路线成本不一致，请重新确认价格');
         }
+        if (isset($pricing['cost_basis']) &&
+            CatalogRules::upstreamPrice($pricing['cost_basis']) !== $recalculated['cost_basis']) {
+            throw new \DomainException('商品组成本与当前路线成本不一致，请重新确认价格');
+        }
+        foreach ($resource['variants'] as $variant) {
+            $key = $variant['key'] ?? null;
+            if (!is_string($key) || !isset($recalculated['variant_prices'][$key]) ||
+                !isset($variant['sale_price']) ||
+                CatalogRules::salePrice($variant['sale_price']) !== $recalculated['variant_prices'][$key]) {
+                throw new \DomainException('商品线路售价与计价规则不一致，请重新确认价格');
+            }
+        }
         return $recalculated;
     }
 

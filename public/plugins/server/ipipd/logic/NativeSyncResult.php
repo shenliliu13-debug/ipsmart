@@ -8,6 +8,7 @@ class NativeSyncResult
     {
         $state=$result['state']??'';
         $messages=[
+            'not_submitted'=>'尚未向账户开通上游资源；请点击“开通”，或先在上游创建订单并把订单号填入产品标识后再点击“拉取”',
             'processing'=>'上游仍在开通中，请稍后拉取；未重新采购',
             'uncertain'=>'上游查询结果未确认，请稍后核实；未重新采购',
             'manual_review'=>'上游结果不一致，需人工核实；未强制开通',
@@ -17,9 +18,16 @@ class NativeSyncResult
         ];
         $d=$result['delivery']??null;
         if ($state!=='delivered' || !$d) return ['status'=>400,'msg'=>$messages[$state]??'交付结果需核实，未同步'];
-        // Never return status or due_time: first delivery already commits them atomically,
-        // and returning stale values here could reactivate a concurrent suspension/erase a renewal.
-        return ['status'=>200,'msg'=>'IPIPD 拉取完成：IP 与到期时间已核实，保留本地暂停状态及自定义标识','data'=>[
+        // Status and due_time are committed inside the module transaction. Do not
+        // echo them into the native sync payload, which would bypass that fencing.
+        $hostStatus=(string)($result['host_status']??'Active');
+        $messages=[
+            'Pending'=>'IPIPD 拉取完成：上游实例仍在创建或待付款，本地状态已同步为开通中',
+            'Active'=>'IPIPD 拉取完成：上游账号、连接、状态及有效期已同步；保留自定义标识',
+            'Suspended'=>'IPIPD 拉取完成：上游实例已过期，本地状态已同步为已暂停',
+            'Failed'=>'IPIPD 拉取完成：上游实例已取消或失败，本地状态已同步为开通失败',
+        ];
+        return ['status'=>200,'msg'=>$messages[$hostStatus]??$messages['Active'],'data'=>[
             'dedicate_ip'=>(string)$d['ip'],'assign_ip'=>'','ip_num'=>1,
             'base_info'=>'IPIPD 上游实例：'.(string)$d['proxy_id'].'；到期时间：'.date('Y-m-d H:i:s',(int)$d['expires_at']),
         ]];

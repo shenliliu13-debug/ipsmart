@@ -126,7 +126,14 @@
     const current = ++operation;
     element('fields').disabled = true;
     try { await action(); }
-    catch (error) { if (current === operation) message(errorMessage(error)); }
+    catch (error) {
+      if (current === operation) {
+        message(errorMessage(error));
+        if (typeof element('message').scrollIntoView === 'function') {
+          element('message').scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      }
+    }
     finally { if (current === operation) element('fields').disabled = false; }
   };
   const option = (parent, value, label) => {
@@ -347,7 +354,7 @@
     const scope = (selectedCityName ? selectedCityName.country_name + '-' + selectedCityName.name : (selectedCountryName ? selectedCountryName.name : '全部上游地区')) + '；' +
       (element('isp').value === '2' ? '原生' : element('isp').value === '1' ? '广播' : '全部线路') + '；' +
       (element('tag').value ? '标签 ' + element('tag').value : '全部标签') + '；不按业务类型展开';
-    let done = 0; const seen = new Set(), collected = new Map(); stopped = false; element('stop').hidden = false;
+    let done = 0, omittedUnpriced = 0; const seen = new Set(), collected = new Map(); stopped = false; element('stop').hidden = false;
     const fetchQuery = async query => {
         if (stopped) throw new Error('查询已停止（' + done + '/' + total + '）。当前仅为部分结果，不允许导入；可缩小筛选范围重新查询。');
         message('正在查询 ' + (done + 1) + '/' + total + '；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
@@ -364,6 +371,7 @@
         // the immutable preview for procurement; never enumerate business types.
         const data = await fetchQuery(Object.assign({}, geography, { ispType: isp, tag }));
         if (revision !== previewRequest || String(id) !== String(element('server').value)) return;
+        omittedUnpriced += Number(data.omitted_unpriced_variants) || 0;
         for (const row of data.rows) {
           const variants = Array.isArray(row.variants) && row.variants.length ? row.variants : [{
             key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
@@ -403,7 +411,9 @@
       state.token = 'complete'; state.serverId = id; element('import').disabled = !state.rows.length;
       for (const row of state.rows) row.checkbox.disabled = false;
       updateSelectAll();
-      message('查询完成 ' + done + '/' + total + '，合并为 ' + state.rows.length + ' 个有库存商品组。范围：' + scope + '。未查询其他环境。库存不预留；过期的所选商品组会在导入前重新核实。');
+      message('查询完成 ' + done + '/' + total + '，合并为 ' + state.rows.length + ' 个有库存商品组。范围：' + scope + '。' +
+        (omittedUnpriced ? '已跳过 ' + omittedUnpriced + ' 条缺少可信上游价格的线路，这些线路不会导入。' : '') +
+        '未查询其他环境。库存不预留；过期的所选商品组会在导入前重新核实。');
     } finally { if (revision === previewRequest) element('stop').hidden = true; }
   }
   element('preview').addEventListener('click', () => run(queryInventory));

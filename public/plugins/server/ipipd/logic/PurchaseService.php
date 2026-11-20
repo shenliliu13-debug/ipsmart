@@ -7,6 +7,7 @@ use server\ipipd\lib\CredentialVault;
 use server\ipipd\lib\ProductGroup;
 use server\ipipd\lib\PurchaseApi;
 use server\ipipd\lib\PurchaseGateway;
+use server\ipipd\lib\PurchaseRejectedException;
 
 /** Durable new-purchase workflow. Never called from a customer-provided payment result. */
 class PurchaseService
@@ -283,6 +284,80 @@ class PurchaseService
     }
 
     /**
+     * Before the native administrator creates a new upstream order, reconcile
+     * any existing order for this host's idempotency key. A paid/processing or
+     * completed upstream order is synchronized and never purchased a second time.
+     */
+    public function prepareNativeOpen($id)
+    {
+        $s=$this->snapshot($id);
+        $this->authority($s);
+        $op=$this->table('operation')->where('host_id',$id)->find();
+        if (!$op) { return ['state'=>'missing','last_code'=>'','upstream_no'=>'']; }
+        $state=(string)$op['state'];
+        if ($state==='delivered' && $this->table('delivery')->where('host_id',$id)->find()) {
+            return $this->nativeOpenState($id);
+        }
+        if (in_array($state,['submitting','processing','uncertain','manual_review'],true)) {
+            // An administrator click is an explicit request to reconcile now.
+            // Only the existing order is queried; create is never called here.
+            $this->table('operation')->where('host_id',$id)->where('state',$state)->where('lease_until','<=',$this->now())
+                ->update(['next_at'=>$this->now()]);
+            try { $this->step($id); } catch (\Throwable $e) {}
+            return $this->nativeOpenState($id);
+        }
+        if ($state!=='ready' || (int)$op['attempts']!==0) {
+            return $this->nativeOpenState($id);
+        }
+        list($host)=$this->authority($s);
+        $gateway=$this->gateway($s);
+        try {
+            $result=$gateway->lookup($s['data'],$op['external_no'],$op['upstream_no']);
+        } catch (\Throwable $e) {
+            // The generated host identifier proves that this module has never
+            // stored an upstream order number. In that one case a transient
+            // read failure must not block the administrator's first submit.
+            if (preg_match('/^ser[0-9]{12}$/D',(string)$host['name'])) {
+                return $this->nativeOpenState($id);
+            }
+            // Without authoritative read evidence it is unsafe to submit again.
+            return ['state'=>'lookup_unavailable','last_code'=>'PREOPEN_LOOKUP_UNAVAILABLE','upstream_no'=>(string)$op['upstream_no']];
+        }
+        if ($result===null) { return $this->nativeOpenState($id); }
+        $token=bin2hex(random_bytes(16));
+        $claimed=Db::transaction(function () use ($id,$s,$token) {
+            list($host,$item)=$this->authority($s);
+            $op=$this->table('operation')->where('host_id',$id)->lock(true)->find();
+            if (!$op || $op['state']!=='ready' || (int)$op['attempts']!==0 || (int)$op['lease_until']>$this->now() ||
+                !in_array($host['status'],['Pending','Failed'],true) || (int)$op['item_id']!==(int)$item['id'] ||
+                $this->table('delivery')->where('host_id',$id)->find()) { return false; }
+            $this->table('operation')->where('host_id',$id)->where('state','ready')->where('attempts',0)->update([
+                'state'=>'processing','attempts'=>1,'polls'=>0,'next_at'=>$this->now(),
+                'lease_token'=>$token,'lease_until'=>$this->now()+120,'submitted_at'=>$this->now(),
+                'updated_at'=>$this->now(),'last_code'=>'PREOPEN_EXISTING_ORDER',
+            ]);
+            Db::name('host')->where('id',$id)->where('status','Failed')
+                ->update(['status'=>'Pending','active_time'=>0,'due_time'=>0,'update_time'=>$this->now()]);
+            return true;
+        });
+        if (!$claimed) { return $this->nativeOpenState($id); }
+        // Re-read after the claim so the reconciliation timer uses the actual
+        // submission time instead of the stale ready-row (submitted_at=0).
+        $claimedOp=$this->table('operation')->where('host_id',$id)->find();
+        $this->lookupExisting($s,$claimedOp,$gateway,$token);
+        return $this->nativeOpenState($id);
+    }
+    private function nativeOpenState($id)
+    {
+        $op=$this->table('operation')->where('host_id',$id)->find();
+        return [
+            'state'=>(string)($op['state'] ?? 'missing'),
+            'last_code'=>(string)($op['last_code'] ?? ''),
+            'upstream_no'=>(string)($op['upstream_no'] ?? ''),
+        ];
+    }
+
+    /**
      * Prepare a new purchase attempt only after the previous upstream order was
      * authoritatively marked failed. Unknown, processing, or manual-review
      * results must be pulled/reconciled first; they are never retried here.
@@ -316,6 +391,8 @@ class PurchaseService
                 $this->table('operation')->where('host_id',$id)->update([
                     'next_at'=>$this->now(),'lease_until'=>0,'last_code'=>'MANUAL_OPEN_READY','updated_at'=>$this->now(),
                 ]);
+                Db::name('host')->where('id',$id)->where('status','Failed')
+                    ->update(['status'=>'Pending','active_time'=>0,'due_time'=>0,'update_time'=>$this->now()]);
                 return ['state'=>'ready','external_no'=>$op['external_no'],'previous_upstream_no'=>$op['upstream_no'],'actor'=>$actor];
             }
             // Keep the failed order number in the native host name until a new
@@ -381,7 +458,17 @@ class PurchaseService
             try {
                 $number=PurchaseApi::identifier($gateway->create($s['data'],$op['external_no']));
                 $this->recordUpstream($id,$token,$number,['state'=>'processing','lease_until'=>0,'next_at'=>$this->now()+60,'updated_at'=>$this->now(),'last_code'=>'ACCEPTED']);
+            } catch (PurchaseRejectedException $e) {
+                // The documented business response explicitly rejected this
+                // create. It is safe to offer one fresh attempt after the
+                // administrator resolves the cause (for example insufficient balance).
+                $this->fenced($id,$token)->update([
+                    'state'=>'failed_confirmed','attempts'=>1,'lease_until'=>0,
+                    'next_at'=>$this->now(),'updated_at'=>$this->now(),'last_code'=>$e->safeCode(),
+                ]);
             } catch (\Throwable $e) {
+                // Transport loss, timeout, 5xx or malformed data remains unknown.
+                // Do not create a second order until an authoritative lookup finishes.
                 $this->fenced($id,$token)->update(['state'=>'uncertain','lease_until'=>0,'next_at'=>$this->now()+60,'updated_at'=>$this->now(),'last_code'=>'SUBMIT_UNKNOWN']);
             }
             return;
@@ -506,8 +593,9 @@ class PurchaseService
         return ['state'=>$state,'delivery'=>$this->table('delivery')->where('host_id',$id)->find()];
     }
     /**
-     * Native admin host sync: query an existing upstream order/instance only.
-     * This path never creates or renews an upstream order and does not require sales gates.
+     * Native admin host sync: query an existing upstream order/instance and
+     * copy its current connection, credentials and documented status back to
+     * the native host. This path never creates or renews an upstream order.
      */
     public function syncExisting($id,$actor='native_sync')
     {
@@ -521,39 +609,91 @@ class PurchaseService
         $op=$this->table('operation')->where('host_id',$id)->find();
         $delivery=$this->table('delivery')->where('host_id',$id)->find();
         if ($delivery) {
-            if (!$op || $op['state']!=='delivered' || !in_array($host['status'],['Active','Suspended'],true)) throw new \DomainException('交付状态需核实');
+            if (!$op || $op['state']!=='delivered' || !in_array($host['status'],['Pending','Active','Suspended','Failed'],true)) throw new \DomainException('交付状态需核实');
             if ((int)$delivery['server_id']!==(int)$s['server_id']) { throw new \DomainException('IPIPD 交付接口关联不一致'); }
             if (!method_exists($gateway,'inspect')) { throw new \DomainException('当前接口不支持实例查询'); }
             $instance=$gateway->inspect($delivery['proxy_id']);
-            if (!is_array($instance) || ($instance['proxyId']??null)!==$delivery['proxy_id'] || ($instance['status']??null)!==2 ||
-                !is_string($instance['ip']??null) || !filter_var($instance['ip'],FILTER_VALIDATE_IP) ||
-                !is_int($instance['port']??null) || $instance['port']<1 || $instance['port']>65535 ||
-                $instance['ip']!==$delivery['ip'] || (int)$instance['port']!==(int)$delivery['port']) {
-                throw new \UnexpectedValueException('上游实例身份或连接信息不一致');
+            if ($instance===null) {
+                throw new \DomainException('上游未查到该产品实例；可能尚未开通，请稍后重新拉取');
             }
-            $expires=$this->millis($instance['expiresAt']??null);
-            if ($expires<= $this->now()) { throw new \DomainException('上游实例已过期，未覆盖本地到期时间'); }
-            if (abs($expires-(int)$host['due_time'])>60 || abs($expires-(int)$delivery['expires_at'])>60) {
-                return ['state'=>'expiry_mismatch','delivery'=>null];
+            if (!is_array($instance) || ($instance['proxyId']??null)!==$delivery['proxy_id'] ||
+                !is_int($instance['status']??null) || !in_array($instance['status'],[0,1,2,3,4,5],true)) {
+                throw new \UnexpectedValueException('上游实例身份或状态不一致');
             }
-            // A read must not erase a paid-but-unfulfilled renewal or reactivate a suspended host.
+            $upstreamStatus=(int)$instance['status'];
+            $hostStatus=[0=>'Pending',1=>'Pending',2=>'Active',3=>'Suspended',4=>'Failed',5=>'Failed'][$upstreamStatus];
+            $deliveryChanges=[]; $hostChanges=['status'=>$hostStatus,'update_time'=>$this->now()];
+            if ($upstreamStatus===2) {
+                if (!is_string($instance['ip']??null) || !filter_var($instance['ip'],FILTER_VALIDATE_IP) ||
+                    !is_int($instance['port']??null) || $instance['port']<1 || $instance['port']>65535) {
+                    throw new \UnexpectedValueException('上游实例连接信息无效');
+                }
+                foreach (['username','password'] as $key) {
+                    if (!is_string($instance[$key]??null) || $instance[$key]==='' || strlen($instance[$key])>512 ||
+                        !preg_match('//u',$instance[$key]) || preg_match('/[\x00-\x1f\x7f]/',$instance[$key])) {
+                        throw new \UnexpectedValueException('上游实例账号密码无效');
+                    }
+                }
+                $active=$this->millis($instance['activatedAt']??null);
+                $expires=$this->millis($instance['expiresAt']??null);
+                if ($expires<=$this->now() || $active>$this->now()+300 || $expires-$active<$s['data']['days']*86400-300) {
+                    throw new \UnexpectedValueException('上游实例有效期无效');
+                }
+                if (abs($expires-(int)$host['due_time'])>60 || abs($expires-(int)$delivery['expires_at'])>60) {
+                    return ['state'=>'expiry_mismatch','delivery'=>null];
+                }
+                $credentials=$delivery['credentials'];
+                try {
+                    $old=$this->vault->open($credentials,$this->context($id,$delivery['server_id'],$delivery['proxy_id']));
+                } catch (\Throwable $e) { $old=null; }
+                if (!is_array($old) || ($old['username']??null)!==$instance['username'] || ($old['password']??null)!==$instance['password']) {
+                    $credentials=$this->vault->seal(
+                        ['username'=>$instance['username'],'password'=>$instance['password']],
+                        $this->context($id,$delivery['server_id'],$delivery['proxy_id'])
+                    );
+                }
+                $deliveryChanges=[
+                    'ip'=>$instance['ip'],'port'=>$instance['port'],'credentials'=>$credentials,
+                    'activated_at'=>$active,'expires_at'=>$expires,
+                ];
+                $hostChanges['active_time']=$active;
+                $hostChanges['due_time']=$expires;
+            } elseif ($upstreamStatus===3 && array_key_exists('expiresAt',$instance)) {
+                $expires=$this->millis($instance['expiresAt']);
+                if ($expires>0) {
+                    $deliveryChanges['expires_at']=$expires;
+                    $hostChanges['due_time']=$expires;
+                }
+            }
+            // A read must not erase a paid-but-unfulfilled renewal.
             $check=function () use ($id) {
                 return Db::name('module_ipipd_renewal')->alias('r')->join('order b','b.id=r.order_id')
                     ->where('r.host_id',$id)->where('b.status','Paid')->where('r.state','<>','delivered')->count();
             };
             if ($check()) return ['state'=>'renewal_pending','delivery'=>null];
-            Db::transaction(function () use ($id,$host,$delivery,$check) {
+            $delivery=Db::transaction(function () use ($id,$host,$delivery,$deliveryChanges,$hostChanges,$check) {
                 $current=Db::name('host')->where('id',$id)->lock(true)->find();
                 $locked=$this->table('delivery')->where('host_id',$id)->lock(true)->find();
                 if (!$current || $locked!==$delivery || $check()) throw new \DomainException('交付或续费处理中，请重新核实');
                 foreach (['status','is_delete','client_id','server_id','product_id','order_id','due_time'] as $key) {
                     if ($current[$key]!==$host[$key]) throw new \DomainException('本地产品已变化，请重新拉取');
                 }
+                if ($deliveryChanges) $this->table('delivery')->where('host_id',$id)->update($deliveryChanges);
+                Db::name('host')->where('id',$id)->update($hostChanges);
+                return $this->table('delivery')->where('host_id',$id)->find();
             });
-            return ['state'=>'delivered','delivery'=>$delivery];
+            return ['state'=>'delivered','delivery'=>$delivery,'host_status'=>$hostStatus];
         }
-        if (!$op || ($op['state']==='ready' && (int)$op['attempts']===0) ||
-            ($op['state']==='failed_confirmed' && (int)$op['attempts']===1)) {
+        if (!$op || ($op['state']==='ready' && (int)$op['attempts']===0)) {
+            // The untouched generated native identifier is not an upstream
+            // order number. Pull only links a manually created upstream order
+            // after the administrator replaces it with the real order number.
+            if (preg_match('/^ser[0-9]{12}$/D',(string)$host['name'])) {
+                return ['state'=>'not_submitted','delivery'=>null];
+            }
+            return $this->attachUpstream($id,(string)$host['name'],$actor);
+        }
+        if (!$op || ($op['state']==='failed_confirmed' && (int)$op['attempts']===1)) {
             return $this->attachUpstream($id,(string)$host['name'],$actor);
         }
         if (!$op || !in_array($op['state'],['submitting','processing','uncertain','manual_review'],true) ||
@@ -566,7 +706,7 @@ class PurchaseService
             list($current,$item)=$this->authority($s);
             $row=$this->table('operation')->where('host_id',$id)->lock(true)->find();
             if (!$row || (int)$row['attempts']!==1 || (int)$row['lease_until']>$this->now() ||
-                $current['status']!=='Pending' || (int)$row['item_id']!==(int)$item['id'] || $this->table('delivery')->where('host_id',$id)->find() ||
+                !in_array($current['status'],['Pending','Failed'],true) || (int)$row['item_id']!==(int)$item['id'] || $this->table('delivery')->where('host_id',$id)->find() ||
                 !in_array($row['state'],['submitting','processing','uncertain','manual_review'],true)) { return null; }
             $audit=$this->table('recovery')->insertGetId(['host_id'=>$id,'actor'=>$actor,'reason'=>'IDCsmart 原生拉取：仅核验已有订单',
                 'sandbox_missing_autorenew'=>0,'previous_code'=>$row['last_code'],'created_at'=>$this->now()]);
@@ -597,7 +737,9 @@ class PurchaseService
             $this->recordUpstream($id,$token,$number);
             if (($order['status'] ?? null)===4 || ($order['status'] ?? null)===5) { $this->terminal($id,$token,'failed_confirmed','UPSTREAM_FAILED'); return; }
             if (in_array($order['status'] ?? null,[6,7,8],true)) { $this->terminal($id,$token,'manual_review','UPSTREAM_REVERSED'); return; }
-            if (in_array($order['status'] ?? null,[0,1,2],true)) { $this->waiting($op,$token,'UPSTREAM_PROCESSING'); return; }
+            if (($order['status'] ?? null)===0) { $this->waiting($op,$token,'UPSTREAM_UNPAID'); return; }
+            if (($order['status'] ?? null)===1) { $this->waiting($op,$token,'UPSTREAM_PAID'); return; }
+            if (($order['status'] ?? null)===2) { $this->waiting($op,$token,'UPSTREAM_PROCESSING'); return; }
             if (($order['status'] ?? null)!==3) { throw new \UnexpectedValueException('unknown_order_state'); }
             if ($result['instance']===null) { $this->waiting($op,$token,'INSTANCE_PENDING'); return; }
             $delivery=$this->validateDelivery($s,$order,$result['instance'],$sandboxMissing);
@@ -630,7 +772,7 @@ class PurchaseService
     {
         $polls=(int)$op['polls']+1;
         if ($this->now()-(int)$op['submitted_at']>=86400 || $polls>=48) { $this->terminal($op['host_id'],$token,'manual_review','RECONCILIATION_LIMIT'); return; }
-        $state=in_array($code,['UPSTREAM_PROCESSING','INSTANCE_PENDING'],true) ? 'processing' : 'uncertain';
+        $state=in_array($code,['UPSTREAM_UNPAID','UPSTREAM_PAID','UPSTREAM_PROCESSING','INSTANCE_PENDING'],true) ? 'processing' : 'uncertain';
         $this->fenced($op['host_id'],$token)->update(['state'=>$state,'polls'=>$polls,'next_at'=>$this->now()+min(1800,60*(2**min($polls,5))),
             'lease_until'=>0,'last_code'=>$code,'updated_at'=>$this->now()]);
     }
@@ -682,7 +824,7 @@ class PurchaseService
     {
         Db::transaction(function () use ($id,$token,$s,$delivery) {
             list($host,$item)=$this->authority($s);
-            if ($host['status']!=='Pending') { $this->terminal($id,$token,'manual_review','HOST_STATE_CONFLICT'); return; }
+            if (!in_array($host['status'],['Pending','Failed'],true)) { $this->terminal($id,$token,'manual_review','HOST_STATE_CONFLICT'); return; }
             $locked=$this->fenced($id,$token)->lock(true)->find();
             if (!$locked || (int)$locked['item_id']!==(int)$item['id']) { return; }
             $this->table('delivery')->insert($delivery);

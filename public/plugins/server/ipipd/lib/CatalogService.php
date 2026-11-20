@@ -37,11 +37,17 @@ class CatalogService
             if ($existing&&empty($row['legacy_migration']))$this->hydrateExistingGroup($row,$existing);
         }
         unset($row);
-        $rows=$this->attachUpstreamPrices($query,$rows);
+        $priced=$this->attachUpstreamPrices($query,$rows);
+        $rows=$priced['rows'];
         $token=bin2hex(random_bytes(32)); $expires=call_user_func($this->clock)+600;
         $payload=['server_id'=>$this->serverId,'admin_id'=>$this->adminId,'fingerprint'=>$this->api->fingerprint(),'rows'=>$rows];
         $this->repo->savePreview(hash('sha256',$token),$payload,$expires);
-        return ['preview_token'=>$token,'expires_at'=>$expires,'rows'=>$rows];
+        return [
+            'preview_token'=>$token,
+            'expires_at'=>$expires,
+            'rows'=>$rows,
+            'omitted_unpriced_variants'=>$priced['omitted_unpriced_variants'],
+        ];
     }
     /**
      * Capture the documented line price in the server-held preview. The
@@ -50,7 +56,7 @@ class CatalogService
      */
     private function attachUpstreamPrices(array $query,array $rows)
     {
-        $needed=[];$wanted=[];
+        $needed=[];$wanted=[];$omitted=0;
         foreach($rows as $row) {
             if(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration']))continue;
             foreach($row['variants'] as $variant) {
@@ -58,7 +64,7 @@ class CatalogService
                 $wanted[$variant['key']]=true;
             }
         }
-        if(!$needed)return $rows;
+        if(!$needed)return ['rows'=>$rows,'omitted_unpriced_variants'=>0];
         $prices=[];$currencies=[];
         foreach(array_keys($needed) as $business) {
             $base=$query;$base['businessType']=$business;$base['current']=0;$base['size']=100;
@@ -83,8 +89,17 @@ class CatalogService
                     if(($line['active'] ?? true)===false)continue;
                     $key=ProductGroup::variantKey($this->serverId,$country,$city,$lineBusiness,(int)$isp,$tag);
                     if(!isset($wanted[$key]))continue;
-                    $price=CatalogRules::upstreamPrice($line['price'] ?? null);
-                    $currency=CatalogRules::currency($line['currency'] ?? '');
+                    try {
+                        $price=CatalogRules::upstreamPrice($line['price'] ?? null);
+                        $currency=CatalogRules::currency($line['currency'] ?? '');
+                    } catch (\DomainException $e) {
+                        // A single upstream route without a trustworthy cost must
+                        // not abort every other route returned by a broad query.
+                        // Omit only that route from the preview so it cannot be
+                        // imported with a fabricated or missing price.
+                        unset($prices[$key],$currencies[$key]);
+                        continue;
+                    }
                     if((isset($prices[$key])&&$prices[$key]!==$price)||
                         (isset($currencies[$key])&&$currencies[$key]!==$currency)) {
                         throw new \DomainException('上游同一资源返回了多个价格，请先按城市查询后再导入');
@@ -95,22 +110,32 @@ class CatalogService
                 if($total>0&&$page['records']===[]&&$seen<$total)throw new \DomainException('上游线路分页未返回完整价格目录');
             } while($seen<$total);
         }
-        foreach($rows as &$row) {
+        foreach($rows as $rowIndex=>&$row) {
             if(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration']))continue;
             $currency=null;
+            $kept=[];
             foreach($row['variants'] as &$variant) {
                 $key=$variant['key'];
-                if(!isset($prices[$key],$currencies[$key]))throw new \DomainException('无法获取该资源的上游价格，未生成预览；请刷新后重试');
+                if(!isset($prices[$key],$currencies[$key])) {
+                    $omitted++;
+                    continue;
+                }
                 if($currency!==null&&$currency!==$currencies[$key])throw new \DomainException('同一商品组的线路币种不一致，未生成预览');
                 $currency=$currencies[$key];
                 $variant['upstream_price']=$prices[$key];
                 $variant['currency']=$currency;
+                $kept[]=$variant;
             }
             unset($variant);
+            if(!$kept) {
+                unset($rows[$rowIndex]);
+                continue;
+            }
+            $row['variants']=$kept;
             $this->summarizeGroup($row);
         }
         unset($row);
-        return $rows;
+        return ['rows'=>array_values($rows),'omitted_unpriced_variants'=>$omitted];
     }
 
     private function groupRows(array $rows)

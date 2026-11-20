@@ -86,15 +86,56 @@ class PurchaseRuntime
     }
     public static function paid($orderId)
     {
+        $queued=false;
         try {
-            // Payment completion only records local work. It must not construct or
-            // contact an upstream client: account balance, maintenance windows,
-            // disabled interfaces and missing credentials are fulfillment concerns.
+            // Persist the durable work item first. A subsequent upstream problem
+            // must never roll back or hide a successful customer payment.
             $service=self::localService('付款入队禁止访问上游',false);
             self::recoverPaidSnapshots($service,$orderId);
             $service->paid($orderId);
+            $queued=true;
         }
         catch (\Throwable $e) { error_log('IPIPD payment enqueue requires review; inspect local order/snapshot records.'); }
+        if ($queued) { self::dispatchPaid($orderId); }
+    }
+    /**
+     * Run the first fulfillment step immediately after payment when deployment
+     * gates are enabled. The durable operation remains the only source of truth;
+     * a timeout is recorded as uncertain and is never resubmitted.
+     */
+    public static function dispatchPaid($orderId, PurchaseService $injectedService=null)
+    {
+        if (!self::enabled()) { return 0; }
+        try {
+            $service=$injectedService ?: self::service();
+            $ids=Db::name('module_ipipd_operation')->alias('o')
+                ->join('module_ipipd_snapshot s','s.host_id=o.host_id')
+                ->where('s.order_id',$orderId)->column('o.host_id');
+            foreach ($ids as $hostId) {
+                try {
+                    $service->step((int)$hostId);
+                    $op=Db::name('module_ipipd_operation')->where('host_id',$hostId)->find();
+                    // Give a fast create response one authoritative lookup. This
+                    // remains at most one create because later steps only poll.
+                    if ($op && in_array($op['state'],['processing','uncertain'],true)) {
+                        Db::name('module_ipipd_operation')->where('host_id',$hostId)
+                            ->update(['next_at'=>time(),'lease_until'=>0]);
+                        $service->step((int)$hostId);
+                        $op=Db::name('module_ipipd_operation')->where('host_id',$hostId)->find();
+                    }
+                    if ($op && $op['state']==='failed_confirmed') {
+                        Db::name('host')->where('id',$hostId)->whereIn('status',['Pending','Failed'])
+                            ->update(['status'=>'Failed','update_time'=>time()]);
+                    }
+                } catch (\Throwable $e) {
+                    error_log('IPIPD immediate fulfillment needs retry; inspect the durable operation state.');
+                }
+            }
+            return count($ids);
+        } catch (\Throwable $e) {
+            error_log('IPIPD immediate fulfillment unavailable; the paid order remains queued.');
+            return 0;
+        }
     }
     /** Best-effort bridge for already-paid orders created before snapshots existed. */
     public static function ensurePaidSnapshot($hostId)

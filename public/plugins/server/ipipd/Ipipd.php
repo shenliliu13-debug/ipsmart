@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.14']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.15']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -90,6 +90,17 @@ class Ipipd
         try {
             \server\ipipd\logic\PurchaseRuntime::ensurePaidSnapshot($id);
             $service=\server\ipipd\logic\PurchaseRuntime::service();
+            $prepared=$service->prepareNativeOpen($id);
+            if ($prepared['state']==='delivered') {
+                unset(self::$nativeRetryHosts[$id]);
+                return ['status'=>200,'msg'=>'上游已开通，状态和交付信息已同步'];
+            }
+            if ($prepared['state']==='lookup_unavailable') {
+                return ['status'=>400,'msg'=>'暂时无法确认上游是否已有订单，未重复开通；请稍后重试或点击“拉取”'];
+            }
+            if (in_array($prepared['state'],['processing','uncertain','manual_review'],true)) {
+                return $this->nativeOpenMessage($prepared);
+            }
             $service->retryFailed($id,'native_create');
             $service->step($id);
             // Give a fast upstream response one immediate authoritative lookup.
@@ -102,15 +113,53 @@ class Ipipd
             $state=\think\facade\Db::name('module_ipipd_operation')->where('host_id',$id)->value('state');
             if ($state==='delivered') {
                 unset(self::$nativeRetryHosts[$id]);
-                return ['status'=>200,'msg'=>'IPIPD 已重新开通，信息已同步'];
+                return ['status'=>200,'msg'=>'上游已开通，状态和交付信息已同步'];
             }
-            if (in_array($state,['processing','uncertain'],true)) {
-                return ['status'=>400,'msg'=>'上游订单已提交或结果待核实，请点击“拉取”查询，未重复采购'];
+            if (in_array($state,['processing','uncertain','manual_review'],true)) {
+                return $this->nativeOpenMessage([
+                    'state'=>$state,
+                    'last_code'=>(string)\think\facade\Db::name('module_ipipd_operation')->where('host_id',$id)->value('last_code'),
+                    'upstream_no'=>(string)\think\facade\Db::name('module_ipipd_operation')->where('host_id',$id)->value('upstream_no'),
+                ]);
+            }
+            if ($state==='failed_confirmed') {
+                $code=(string)\think\facade\Db::name('module_ipipd_operation')->where('host_id',$id)->value('last_code');
+                if ($code==='UPSTREAM_INSUFFICIENT_BALANCE') {
+                    return ['status'=>400,'msg'=>'上游账户余额不足，请充值后重新点击“开通”'];
+                }
+                return ['status'=>400,'msg'=>'上游明确拒绝开通，请核对账户和资源状态后重新点击“开通”'];
             }
             return ['status'=>400,'msg'=>'客户付款已保留；上游暂不可用、余额不足或暂无库存，稍后可再次点击“开通”重试'];
         } catch (\Throwable $e) {
             return ['status'=>400,'msg'=>$e->getMessage() ?: '仅允许重试已确认失败的上游订单'];
         }
+    }
+    private function nativeOpenMessage(array $result)
+    {
+        $state=(string)($result['state'] ?? '');
+        $code=(string)($result['last_code'] ?? '');
+        if ($state==='delivered') {
+            return ['status'=>200,'msg'=>'上游已开通，状态和交付信息已同步'];
+        }
+        if ($code==='UPSTREAM_UNPAID') {
+            return ['status'=>400,'msg'=>'上游已有待付款订单，尚未开通；请勿重复下单，请联系上游处理或点击“拉取”核实'];
+        }
+        if ($code==='UPSTREAM_PAID') {
+            return ['status'=>400,'msg'=>'上游订单已付款，等待上游完成开通；请稍后点击“拉取”同步开通状态'];
+        }
+        if (in_array($code,['UPSTREAM_PROCESSING','PREOPEN_EXISTING_ORDER'],true)) {
+            return ['status'=>400,'msg'=>'上游订单正在开通处理中；请稍后点击“拉取”同步开通状态'];
+        }
+        if ($code==='INSTANCE_PENDING') {
+            return ['status'=>400,'msg'=>'上游订单已完成，实例仍在生成；请稍后点击“拉取”同步连接信息'];
+        }
+        if ($state==='manual_review') {
+            return ['status'=>400,'msg'=>'上游已有订单需要人工核实，未重复开通；请核对后点击“拉取”'];
+        }
+        if ($code==='ORDER_NOT_FOUND') {
+            return ['status'=>400,'msg'=>'上游暂未查到对应订单，未重复开通；请稍后重新点击“开通”或点击“拉取”核实'];
+        }
+        return ['status'=>400,'msg'=>'上游请求结果待核实，未重复开通；请点击“拉取”查询'];
     }
     /** Restore the native host after IDCsmart marks a queued/unknown retry as failed. */
     public static function restoreNativeRetry($id)
