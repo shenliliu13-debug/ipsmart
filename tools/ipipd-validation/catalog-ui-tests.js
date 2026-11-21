@@ -466,5 +466,10 @@ async function preview(p) {
     assert.match(p.get('message').textContent,/请先选择/);
     assert.equal(p.get('message').scrolledIntoView,true);
   });
+  await test('C42 catalog script uses a new cache key after removing legacy controls',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.match(html,/catalog\.js\?v=20261121-cache-bust-v1/);
+    assert.doesNotMatch(html,/catalog\.js\?v=20261118-line-pricing-v1/);
+  });
   console.log('CATALOG UI RESULT passed='+passed+' failed=0');
 })().catch(e=>{console.error(e);process.exitCode=1;});
