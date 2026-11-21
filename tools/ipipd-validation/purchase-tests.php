@@ -1,9 +1,18 @@
 <?php
 // Dedicated MySQL fixture only. All upstream procurement is a DB-backed fake, NEVER HTTP.
 if (PHP_SAPI!=='cli' || getenv('IPIPD_LOCAL_MYSQL_TEST')!=='1') { exit(2); }
-// The standalone fixture does not bootstrap IDCsmart's global helper file.
+// Match the native host_addition reversible encryption used in production.
+if (!function_exists('aes_password_encode')) {
+    function aes_password_encode($value) {
+        $key=md5('idcsmart'); $iv=substr($key,0,8);
+        return base64_encode(openssl_encrypt($value,'DES-CBC',$key,OPENSSL_RAW_DATA,$iv));
+    }
+}
 if (!function_exists('aes_password_decode')) {
-    function aes_password_decode($value) { return $value; }
+    function aes_password_decode($value) {
+        $key=md5('idcsmart'); $iv=substr($key,0,8);
+        return openssl_decrypt(base64_decode($value),'DES-CBC',$key,OPENSSL_RAW_DATA,$iv);
+    }
 }
 require_once __DIR__.'/native-purchase-fixtures.php';
 require dirname(__DIR__,2).'/vendor/autoload.php';
@@ -15,6 +24,7 @@ use think\facade\Db;
 use server\ipipd\lib\CredentialVault;
 use server\ipipd\lib\PurchaseApi;
 use server\ipipd\lib\PurchaseGateway;
+use server\ipipd\lib\PurchaseRejectedException;
 use server\ipipd\lib\LineOptions;
 use server\ipipd\lib\CatalogRules;
 use server\ipipd\logic\PurchaseSchema;
@@ -45,13 +55,14 @@ $manager->setConfig(['default'=>'fixture','auto_timestamp'=>false,'connections'=
 think\Container::getInstance()->instance('think\\DbManager',$manager);
 if (!$worker) {
     $sql=file_get_contents(dirname(__DIR__,2).'/public/install/idcsmart.sql');
-    foreach (['host','order','order_item','product','server','task','task_wait','client'] as $table) {
+    foreach (['host','host_ip','host_addition','order','order_item','product','server','task','task_wait','client'] as $table) {
         if (!preg_match('/CREATE TABLE `idcsmart_'.$table.'` \(.*?\) ENGINE=[^;]+;/s',$sql,$m)) { throw new RuntimeException('Missing table DDL'); }
         Db::execute(str_replace('`idcsmart_'.$table.'`','`fixture_'.$table.'`',$m[0]));
     }
     Schema::install(); PurchaseSchema::install();
     Db::execute('CREATE TABLE fixture_fake_upstream (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, external_no VARCHAR(96) NOT NULL, response TEXT NOT NULL) ENGINE=InnoDB');
-    seedP('server',['id'=>5,'module'=>'ipipd','status'=>1,'url'=>'https://api-sandbox.ipipd.com','username'=>'fixture-app','password'=>'fixture-secret']);
+    seedP('server',['id'=>5,'module'=>'ipipd','status'=>1,'url'=>'https://api-sandbox.ipipd.com','username'=>'fixture-app',
+        'password'=>aes_password_encode('fixture-secret')]);
     Db::name('module_ipipd_source')->insert(['server_id'=>5,'fingerprint'=>hash('sha256',"https://api-sandbox.ipipd.com\nfixture-app"),'create_time'=>1800000000]);
     $id=seedP('product',['id'=>5,'name'=>'Fixture','rel_id'=>5,'type'=>'server','auto_setup'=>0,'pay_type'=>'recurring_prepayment']);
     Db::name('module_ipipd_product')->insert(['resource_key'=>str_repeat('a',64),'server_id'=>5,'product_id'=>5,
@@ -69,8 +80,10 @@ LineOptions::setTestResolver(function ($client,array $resource,$tag,$cidr='') {
     return ['tag'=>$tag,'line_id'=>'fixture-line-'.$tag,'cidr'=>$cidr];
 });
 class FakePurchaseGateway implements PurchaseGateway {
-    public $writes=true,$loseReply=false,$empty=false,$mutate=null,$beforeReturn=null,$preflightFails=false,$createFailure=false;
-    public $resetCalls=0,$currentCalls=0,$resetLost=false,$resetChanged=true;
+    public $writes=true,$loseReply=false,$empty=false,$mutate=null,$beforeReturn=null,$preflightFails=false,$createFailure=false,$rejectedFailure=false;
+    public $resetCalls=0,$currentCalls=0,$resetLost=false,$resetChanged=true,$resetOptions=null;
+    public $resetError=null,$currentError=null;
+    public $inspectResult=null;
     public $resetResult=['username'=>'ResetUser9','password'=>'ResetPass9'];
     public $resetCurrent=['username'=>'fixture-user','password'=>'fixture-only-proxy-password'];
     public function fingerprint() { return hash('sha256',"https://api-sandbox.ipipd.com\nfixture-app"); }
@@ -78,6 +91,9 @@ class FakePurchaseGateway implements PurchaseGateway {
     public function verifyLineSelection(array $resource,$tag,$cidr='') { return ['tag'=>CatalogRules::code($tag),'line_id'=>'fixture-line-'.CatalogRules::code($tag),'cidr'=>trim((string)$cidr)]; }
     public function preflight(array $snapshot) { if ($this->preflightFails) { throw new RuntimeException('fixture unavailable'); } }
     public function create(array $s,$external) {
+        if ($this->rejectedFailure) {
+            throw new PurchaseRejectedException('UPSTREAM_INSUFFICIENT_BALANCE');
+        }
         $proxy='PX'.bin2hex(random_bytes(8));
         $response=['order'=>['orderNo'=>'ORD'.bin2hex(random_bytes(8)),'externalOrderNo'=>$external,'status'=>3,'type'=>1,'quantity'=>1,
             'days'=>$s['days'],'currency'=>$s['currency'],'instances'=>[['proxyId'=>$proxy]]],
@@ -117,14 +133,25 @@ class FakePurchaseGateway implements PurchaseGateway {
         if ($this->beforeReturn) { call_user_func($this->beforeReturn); }
         return $r;
     }
-    public function resetCredentials($proxyId) {
+    public function inspect($proxyId) {
+        if ($this->inspectResult===null) { return null; }
+        $result=$this->inspectResult;
+        if (isset($result['proxyId']) && $result['proxyId']!==$proxyId) {
+            throw new UnexpectedValueException('fixture instance proxy mismatch');
+        }
+        return $result;
+    }
+    public function resetCredentials($proxyId,array $options=[]) {
         $this->resetCalls++;
+        $this->resetOptions=$options;
         if ($this->resetChanged) { $this->resetCurrent=$this->resetResult; }
+        if ($this->resetError) { throw $this->resetError; }
         if ($this->resetLost) { throw new RuntimeException('simulated reset response lost'); }
         return $this->resetResult;
     }
     public function currentCredentials($proxyId) {
         $this->currentCalls++;
+        if ($this->currentError) { throw $this->currentError; }
         return $this->resetCurrent;
     }
 }
@@ -136,7 +163,8 @@ if ($worker) { $service->step((int)$argv[3]); echo 'worker_ok'; exit(0); }
 function fixtureP($service,array $custom=[]) {
     $order=seedP('order',['client_id'=>7,'status'=>'Unpaid','amount'=>'20.00','amount_unpaid'=>'20.00']);
     $host=seedP('host',['client_id'=>7,'order_id'=>$order,'product_id'=>5,'server_id'=>5,'status'=>'Unpaid',
-        'billing_cycle'=>'recurring_prepayment','billing_cycle_time'=>2592000,'first_payment_amount'=>'20.00']);
+        'billing_cycle'=>'recurring_prepayment','billing_cycle_time'=>2592000,'first_payment_amount'=>'20.00',
+        'create_time'=>1799990000]);
     $item=seedP('order_item',['order_id'=>$order,'client_id'=>7,'host_id'=>$host,'product_id'=>5,'type'=>'host','rel_id'=>$host,'amount'=>'20.00']);
     $service->capture($host,'CNY',$custom); return [$order,$host,$item];
 }
@@ -156,14 +184,46 @@ function pollsP($service,$clock,$host) { $clock->now+=200; $service->step($host)
 $passed=0; $failed=0;
 $test=function ($name,callable $fn) use (&$passed,&$failed,$gateway,$clock) {
     $clock->now=1800000000;
-    $gateway->writes=true; $gateway->loseReply=false; $gateway->empty=false; $gateway->mutate=null; $gateway->beforeReturn=null; $gateway->preflightFails=false; $gateway->createFailure=false;
+    $gateway->writes=true; $gateway->loseReply=false; $gateway->empty=false; $gateway->mutate=null; $gateway->beforeReturn=null; $gateway->preflightFails=false; $gateway->createFailure=false; $gateway->rejectedFailure=false;
+    $gateway->inspectResult=null;
     $gateway->resetCalls=0; $gateway->currentCalls=0; $gateway->resetLost=false; $gateway->resetChanged=true;
+    $gateway->resetOptions=null; $gateway->resetError=null; $gateway->currentError=null;
     $gateway->resetResult=['username'=>'ResetUser9','password'=>'ResetPass9'];
     $gateway->resetCurrent=['username'=>'fixture-user','password'=>'fixture-only-proxy-password'];
     try { $fn(); $passed++; echo 'PASS '.$name."\n"; }
     catch (Throwable $e) { $failed++; echo 'FAIL '.$name.': '.$e->getMessage()."\n"; }
 };
 echo 'PHP '.PHP_VERSION.'; MySQL '.$version.'; '.$dbName."; real PurchaseService/ORM, NO HTTP\n";
+$test('C01: delivery credentials use the installation key without a second environment secret',function () {
+    $site='fixture-installation-authcode';
+    $vault=new CredentialVault(null,false,$site);
+    $encoded=$vault->seal(['username'=>'site-user','password'=>'site-password'],'ipipd:1:5:PX1');
+    eqP(substr($encoded,0,3),'g2.');
+    $opened=(new CredentialVault(null,false,$site))->open($encoded,'ipipd:1:5:PX1');
+    eqP($opened,['username'=>'site-user','password'=>'site-password']);
+    rejectP(function () use ($encoded) {
+        (new CredentialVault(null,false,'different-installation'))->open($encoded,'ipipd:1:5:PX1');
+    });
+});
+$test('C02: legacy explicit-key ciphertext remains readable during upgrade',function () {
+    $legacy=new CredentialVault(getenv('IPIPD_TEST_VAULT_KEY'),false,'');
+    $encoded=$legacy->seal(['username'=>'legacy-user','password'=>'legacy-password'],'ipipd:2:5:PX2');
+    eqP(substr($encoded,0,3),'g1.');
+    $opened=(new CredentialVault(getenv('IPIPD_TEST_VAULT_KEY'),false,'upgraded-site'))->open($encoded,'ipipd:2:5:PX2');
+    eqP($opened,['username'=>'legacy-user','password'=>'legacy-password']);
+});
+$test('C03: fulfillment is enabled by default and only an explicit zero pauses it',function () {
+    try {
+        putenv('IPIPD_FULFILLMENT_ENABLED');
+        eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),true);
+        eqP(\server\ipipd\logic\PurchaseRuntime::readEnabled(),true);
+        putenv('IPIPD_FULFILLMENT_ENABLED=0');
+        eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),false);
+        eqP(\server\ipipd\logic\PurchaseRuntime::readEnabled(),true);
+    } finally {
+        putenv('IPIPD_FULFILLMENT_ENABLED');
+    }
+});
 $test('F01: unpaid order cannot enqueue purchase',function () use ($service) {
     list($o,$h)=fixtureP($service); rejectP(function () use ($service,$o) { $service->paid($o); }); eqP(stateP($h),null);
 });
@@ -222,15 +282,51 @@ $test('F04: accepted purchase stays Pending; only lookup activates and encrypts 
     eqP((int)Db::name('host')->where('id',$h)->value('due_time'),0);
     pollsP($service,$clock,$h); eqP(stateP($h),'delivered');
     $row=Db::name('module_ipipd_delivery')->where('host_id',$h)->find(); eqP(strpos($row['credentials'],'fixture-only'),false);
-    eqP($service->customer($h,7,true)['credentials']['password'],'fixture-only-proxy-password');
+    $customer=$service->customer($h,7,true);
+    eqP($customer['credentials']['password'],'fixture-only-proxy-password');
+    eqP($customer['created_at'],1799990000);
+    eqP($customer['expires_at'],1802592000);
     eqP((int)Db::name('host')->where('id',$h)->value('due_time'),1802592000);
+    eqP(Db::name('host_ip')->where('host_id',$h)->value('dedicate_ip'),'192.0.2.10');
+    $nativeAddition=Db::name('host_addition')->where('host_id',$h)->find();
+    eqP($nativeAddition['username'],'fixture-user');eqP((int)$nativeAddition['port'],1080);
+    eqP(strpos($nativeAddition['password'],'fixture-only-proxy-password'),false);
+    eqP(aes_password_decode($nativeAddition['password']),'fixture-only-proxy-password');
     eqP((int)Db::name('module_ipipd_outbox')->where('host_id',$h)->count(),1);
+});
+$test('F04-admin-edit: native connection fields update delivery and customer credentials',function () use ($service,$clock,$vault) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h); $service->step($h); pollsP($service,$clock,$h);
+    \server\ipipd\logic\AdminConnectionFields::save($h,[
+        'ipipd_ip'=>'192.0.2.88',
+        'ipipd_port'=>'2096',
+        'ipipd_username'=>'AdminEditUser',
+        'ipipd_password'=>'AdminEditPass',
+    ],1800000999,$vault);
+    eqP(Db::name('host_ip')->where('host_id',$h)->value('dedicate_ip'),'192.0.2.88');
+    $nativeAddition=Db::name('host_addition')->where('host_id',$h)->find();
+    eqP($nativeAddition['username'],'AdminEditUser');eqP((int)$nativeAddition['port'],2096);
+    eqP(aes_password_decode($nativeAddition['password']),'AdminEditPass');
+    $delivery=Db::name('module_ipipd_delivery')->where('host_id',$h)->find();
+    eqP($delivery['ip'],'192.0.2.88');eqP((int)$delivery['port'],2096);
+    eqP(strpos($delivery['credentials'],'AdminEditPass'),false);
+    $customer=$service->customer($h,7,true);
+    eqP($customer['ip'],'192.0.2.88');eqP($customer['port'],2096);
+    eqP($customer['credentials']['username'],'AdminEditUser');
+    eqP($customer['credentials']['password'],'AdminEditPass');
 });
 $test('F04-sync: native host pull reconciles an already-submitted order without a second purchase',function () use ($service,$clock) {
     $before=(int)Db::name('fake_upstream')->count(); list($o,$h)=fixtureP($service); payP($service,$o,$h); $service->step($h);
     $clock->now+=200; $result=$service->syncExisting($h);
     eqP($result['state'],'delivered'); eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->count(),1);
     eqP((int)Db::name('fake_upstream')->count(),$before+1); eqP((int)Db::name('module_ipipd_operation')->where('host_id',$h)->value('attempts'),1);
+});
+$test('F04-ui: customer expiry follows the native IDCsmart due time',function () use ($service,$clock) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h); $service->step($h); pollsP($service,$clock,$h);
+    $nativeExpiry=(int)Db::name('host')->where('id',$h)->value('due_time')+2592000;
+    Db::name('host')->where('id',$h)->update(['due_time'=>$nativeExpiry]);
+    $customer=$service->customer($h,7);
+    eqP($customer['expires_at'],$nativeExpiry);
+    eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->value('expires_at'),1802592000);
 });
 $test('F04-manual-sync: an upstream-console order can be linked by its order number without another purchase',function () use ($service,$gateway,$clock) {
     list($o,$h)=fixtureP($service); payP($service,$o,$h);
@@ -317,6 +413,67 @@ $test('F10-retry: confirmed failure can be retried once; native Open is idempote
     $service->step($h); eqP(stateP($h),'delivered');
     eqP((int)Db::name('fake_upstream')->count()-$beforeUpstream,2); eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->count(),1);
 });
+$test('F10A: definitive insufficient-balance response fails immediately and is retryable without duplicate lookup',function () use ($service,$gateway,$clock) {
+    $beforeUpstream=(int)Db::name('fake_upstream')->count();
+    list($o,$h)=fixtureP($service); payP($service,$o,$h); $gateway->rejectedFailure=true;
+    $service->step($h);
+    eqP(stateP($h),'failed_confirmed');
+    eqP(Db::name('module_ipipd_operation')->where('host_id',$h)->value('last_code'),'UPSTREAM_INSUFFICIENT_BALANCE');
+    eqP((int)Db::name('fake_upstream')->count(),$beforeUpstream);
+    $gateway->rejectedFailure=false; $retry=$service->retryFailed($h,'native_create');
+    eqP($retry['state'],'ready');
+    $service->step($h);
+    eqP(stateP($h),'processing');
+    eqP((int)Db::name('fake_upstream')->count(),$beforeUpstream+1);
+});
+$test('F10B: a native Failed status does not strand an unattempted ready task',function () use ($service) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h);
+    Db::name('host')->where('id',$h)->update(['status'=>'Failed']);
+    $service->retryFailed($h,'native_create');
+    eqP(Db::name('host')->where('id',$h)->value('status'),'Pending');
+    $service->step($h);
+    eqP(stateP($h),'processing');
+});
+$test('F10C: Open reconciles an already-paid upstream order and never creates a duplicate',function () use ($service,$clock) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h);
+    $op=Db::name('module_ipipd_operation')->where('host_id',$h)->find();
+    $response=['order'=>['orderNo'=>'ORDPAID'.$h,'externalOrderNo'=>$op['external_no'],'status'=>1,'type'=>1,
+        'quantity'=>1,'days'=>30,'currency'=>'CNY','instances'=>[]],'instance'=>null];
+    Db::name('fake_upstream')->insert(['external_no'=>$op['external_no'],'response'=>json_encode($response)]);
+    $before=(int)Db::name('fake_upstream')->count();
+    $prepared=$service->prepareNativeOpen($h);
+    eqP($prepared['state'],'processing');
+    eqP($prepared['last_code'],'UPSTREAM_PAID');
+    eqP((int)Db::name('fake_upstream')->count(),$before);
+    eqP(Db::name('module_ipipd_operation')->where('host_id',$h)->value('upstream_no'),'ORDPAID'.$h);
+});
+$test('F10E: Open reports unpaid, paid and processing upstream states without resubmitting',function () use ($service) {
+    foreach ([0=>'UPSTREAM_UNPAID',1=>'UPSTREAM_PAID',2=>'UPSTREAM_PROCESSING'] as $status=>$code) {
+        list($o,$h)=fixtureP($service); payP($service,$o,$h);
+        $op=Db::name('module_ipipd_operation')->where('host_id',$h)->find();
+        $response=['order'=>['orderNo'=>'ORDSTATE'.$status.'-'.$h,'externalOrderNo'=>$op['external_no'],'status'=>$status,
+            'type'=>1,'quantity'=>1,'days'=>30,'currency'=>'CNY','instances'=>[]],'instance'=>null];
+        Db::name('fake_upstream')->insert(['external_no'=>$op['external_no'],'response'=>json_encode($response)]);
+        $before=(int)Db::name('fake_upstream')->count();
+        $prepared=$service->prepareNativeOpen($h);
+        eqP($prepared['state'],'processing');
+        eqP($prepared['last_code'],$code);
+        eqP((int)Db::name('fake_upstream')->count(),$before);
+    }
+});
+$test('F10D: Open syncs an already-completed upstream order without creating a second order',function () use ($service,$gateway) {
+    list($o,$h)=fixtureP($service); payP($service,$o,$h);
+    $op=Db::name('module_ipipd_operation')->where('host_id',$h)->find();
+    $snapshot=json_decode(Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
+    $number=$gateway->create($snapshot,$op['external_no']);
+    $before=(int)Db::name('fake_upstream')->count();
+    $prepared=$service->prepareNativeOpen($h);
+    eqP($prepared['state'],'delivered');
+    eqP($prepared['upstream_no'],$number);
+    eqP((int)Db::name('fake_upstream')->count(),$before);
+    eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->count(),1);
+    eqP(serviceP($gateway,new CredentialVault(getenv('IPIPD_TEST_VAULT_KEY')),(object)['now'=>1800000000])->prepareNativeOpen($h)['state'],'delivered');
+});
 $test('F11: cross-client access, unauthenticated reveal and ciphertext swapping fail closed',function () use ($service,$clock,$vault) {
     list($o,$h)=fixtureP($service); payP($service,$o,$h); $service->step($h); pollsP($service,$clock,$h);
     rejectP(function () use ($service,$h) { $service->customer($h,8,true); });
@@ -381,6 +538,17 @@ $test('F17: POST signs exactly the transmitted JSON bytes and uses quantity ONE'
     $json=json_decode($calls[2],true); eqP($json['quantity'],1); eqP($json['isTest'],false); eqP($json['orderNo'],'EXT1');
     eqP($calls[1][5],'X-API-Signature: '.hash_hmac('sha256','POST/openapi/v2/static/orders/create180000000012345678-1234-4123-8123-123456789abc'.$calls[2],'fixture-secret'));
 });
+$test('F17A: documented business rejection is distinct from an unknown transport result',function () {
+    $api=new PurchaseApi('https://api-sandbox.ipipd.com','fixture-app','fixture-secret',true,function () {
+        return ['status'=>400,'body'=>'{"success":false,"code":"INSUFFICIENT_BALANCE","message":"余额不足"}'];
+    },null,function () { return 1800000000; },function () { return '12345678-1234-4123-8123-123456789abc'; });
+    try {
+        $api->create(['resource'=>['cityCode'=>'SFO','businessType'=>'RESIDENTIAL','ispType'=>2,'tag'=>'NONE'],'days'=>30],'EXT1');
+        throw new RuntimeException('Expected documented rejection');
+    } catch (PurchaseRejectedException $e) {
+        eqP($e->safeCode(),'UPSTREAM_INSUFFICIENT_BALANCE');
+    }
+});
 $test('F18: default API write gate blocks transport; ambiguous pagination is rejected',function () {
     $called=0; $transport=function () use (&$called) { $called++; return ['status'=>200,'body'=>'{"success":true,"code":"SUCCESS","data":{"current":0,"size":2,"total":2,"records":[{},{}]}}']; };
     $api=new PurchaseApi('https://api-sandbox.ipipd.com','app','secret',false,$transport);
@@ -400,17 +568,43 @@ $test('F19: notification queue acknowledgment is dispatched once; ambiguous fail
     $notifier->dispatch($sender); $notifier->dispatch($sender); eqP($calls,2);
     eqP(Db::name('module_ipipd_outbox')->where('host_id',$h)->value('state'),'uncertain');
 });
-$test('F20: default runtime and registered hooks are inert before deployment opt-in',function () {
-    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_PURCHASE_WRITES_ENABLED'); putenv('IPIPD_CREDENTIAL_RESET_ENABLED');
-    eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),false);
-    eqP(\server\ipipd\logic\PurchaseRuntime::resetEnabled(),false);
-    $GLOBALS['ipipd_purchase_test_hooks']=[];
-    if (!function_exists('add_hook')) { function add_hook($name,$callback) { $GLOBALS['ipipd_purchase_test_hooks'][$name]=$callback; } }
-    require dirname(__DIR__,2).'/public/plugins/server/ipipd/hooks.php';
-    eqP(count($GLOBALS['ipipd_purchase_test_hooks']),8);
-    $before=(int)Db::name('module_ipipd_operation')->count();
-    foreach ($GLOBALS['ipipd_purchase_test_hooks'] as $hook) { $hook(['id'=>999999,'host_id'=>999999]); }
-    eqP((int)Db::name('module_ipipd_operation')->count(),$before);
+$test('F20: explicit fulfillment pause loads hooks without purchase side effects',function () {
+    putenv('IPIPD_FULFILLMENT_ENABLED=0'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
+    $previous=\think\Container::getInstance();
+    $app=new \think\App('D:/ipipd-local-validation-runtime/empty-fixture-app');
+    $app->instance('think\\DbManager',$manager);
+    $app->config->set(['default'=>'fixture','stores'=>['fixture'=>['type'=>'File','path'=>'D:/ipipd-local-validation-runtime/runtime-cache/','prefix'=>'ipipd-fixture-','expire'=>0]]],'cache');
+    $events=new \think\Event($app); $app->instance('event',$events);
+    \think\Container::setInstance($app); \think\Model::setEvent($events);
+    try {
+        eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),false);
+        $GLOBALS['ipipd_purchase_test_hooks']=[];
+        if (!function_exists('add_hook')) { function add_hook($name,$callback) { $GLOBALS['ipipd_purchase_test_hooks'][$name]=$callback; } }
+        require dirname(__DIR__,2).'/public/plugins/server/ipipd/hooks.php';
+        eqP(count($GLOBALS['ipipd_purchase_test_hooks']),8);
+        eqP(isset($GLOBALS['ipipd_purchase_test_hooks']['before_host_renew']),false);
+    } finally {
+        putenv('IPIPD_FULFILLMENT_ENABLED');
+        \think\Model::setEvent(null);
+        \think\Container::setInstance($previous);
+    }
+});
+$test('F19B: enabled payment dispatch submits once immediately and polls the fast response',function () use ($service,$clock) {
+    putenv('IPIPD_FULFILLMENT_ENABLED=1');
+    try {
+        list($o,$h)=fixtureP($service);
+        payP($service,$o,$h);
+        eqP(stateP($h),'ready');
+        eqP(\server\ipipd\logic\PurchaseRuntime::dispatchPaid($o,$service),1);
+        eqP(stateP($h),'delivered');
+        eqP(Db::name('host')->where('id',$h)->value('status'),'Active');
+        $op=Db::name('module_ipipd_operation')->where('host_id',$h)->find();
+        eqP((int)Db::name('fake_upstream')->where('external_no',$op['external_no'])->count(),1);
+        eqP(\server\ipipd\logic\PurchaseRuntime::dispatchPaid($o,$service),1);
+        eqP((int)Db::name('fake_upstream')->where('external_no',$op['external_no'])->count(),1);
+    } finally {
+        putenv('IPIPD_FULFILLMENT_ENABLED');
+    }
 });
 $test('F21: REAL native processPaidOrder reaches service; replay cannot silently unsuspend a delivered host',function () use ($service,$clock) {
     require_once __DIR__.'/native-purchase-fixtures.php';

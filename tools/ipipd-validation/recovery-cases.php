@@ -83,10 +83,10 @@ $test('R06: held lease prevents a concurrent recovery; one delivery and purchase
     eqP((int)Db::name('module_ipipd_recovery')->where('host_id',$h)->count(),1);
     eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->count(),1);
 });
-$test('R07: read-only delivery gate exposes owned credentials without enabling purchase or worker',function () use ($service,$gateway,$clock) {
+$test('R07: delivered credentials remain readable while fulfillment is explicitly paused',function () use ($service,$gateway,$clock) {
     list($o,$h)=heldRecoveryP($service,$gateway,$clock); $service->recoverExisting($h,'fixture-admin','Sandbox',true);
-    putenv('IPIPD_DELIVERY_READ_ENABLED=1'); putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
-    putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
+    putenv('IPIPD_CREDENTIAL_KEY='.getenv('IPIPD_TEST_VAULT_KEY'));
+    putenv('IPIPD_FULFILLMENT_ENABLED=0'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
     try {
         eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),false);
         $reader=\server\ipipd\logic\PurchaseRuntime::reader();
@@ -95,7 +95,7 @@ $test('R07: read-only delivery gate exposes owned credentials without enabling p
         rejectP(function () use ($reader,$h) { $reader->recoverExisting($h,'fixture-admin','Read only',true); });
         rejectP(function () { \server\ipipd\logic\PurchaseRuntime::service(); });
         eqP((new \server\ipipd\Ipipd())->cartCalculatePrice([])['status'],400);
-    } finally { putenv('IPIPD_DELIVERY_READ_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY'); }
+    } finally { putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY'); }
 });
 $test('R08: recovery delivery failure rolls back host, credentials and event together',function () use ($service,$gateway,$clock,$pdo) {
     list($o,$h)=heldRecoveryP($service,$gateway,$clock);

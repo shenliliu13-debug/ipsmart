@@ -9,16 +9,14 @@ use server\ipipd\lib\ExpiryApi;
 /** Explicit deployment gates; local tests inject fake gateways directly into PurchaseService. */
 class PurchaseRuntime
 {
-    private static function vault($required=false)
+    private static function vault()
     {
         $key=getenv('IPIPD_CREDENTIAL_KEY');
-        if (!$required) {
-            return new CredentialVault(is_string($key)&&$key!=='' ? $key : '',true);
-        }
-        return new CredentialVault($key);
+        return new CredentialVault(is_string($key)&&$key!=='' ? $key : null);
     }
-    public static function enabled() { return getenv('IPIPD_FULFILLMENT_ENABLED')==='1'; }
-    public static function readEnabled() { return self::enabled() || getenv('IPIPD_DELIVERY_READ_ENABLED')==='1'; }
+    /** Normal installations are enabled by default; an explicit 0 pauses new fulfillment. */
+    public static function enabled() { return getenv('IPIPD_FULFILLMENT_ENABLED')!=='0'; }
+    public static function readEnabled() { return true; }
     public static function recoveryEnabled() { return getenv('IPIPD_RECOVERY_ENABLED')==='1'; }
     public static function recoveryService()
     {
@@ -28,13 +26,13 @@ class PurchaseRuntime
             $server=Db::name('server')->where('id',$id)->find();
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }
             return new PurchaseApi($server['url'],$server['username'],aes_password_decode($server['password']),false);
-        },new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY')));
+        },self::vault());
     }
     public static function reader()
     {
         if (!self::readEnabled()) { throw new \DomainException('交付信息读取尚未开放'); }
         // Read service cannot reach upstream even if accidentally used for recovery/worker work.
-        return new PurchaseService(function () { throw new \DomainException('只读服务禁止上游请求'); },new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY')));
+        return new PurchaseService(function () { throw new \DomainException('只读服务禁止上游请求'); },self::vault());
     }
     /** Write service for rotating an existing delivered instance's credentials. */
     public static function resetService()
@@ -43,7 +41,7 @@ class PurchaseRuntime
             $server=Db::name('server')->where('id',$id)->find();
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }
             return new CredentialResetApi($server['url'],$server['username'],aes_password_decode($server['password']));
-        },new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY')));
+        },self::vault());
     }
     /** Native administrator "pull upstream information" only. No sales or upstream write gate. */
     public static function syncService()
@@ -54,7 +52,7 @@ class PurchaseRuntime
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }
             // Its inherited create method is hard-disabled; neither sync branch calls it.
             return new ExpiryApi($server['url'],$server['username'],aes_password_decode($server['password']));
-        },self::vault(true));
+        },self::vault());
     }
     public static function service()
     {
@@ -79,7 +77,7 @@ class PurchaseRuntime
         if (!self::owns($hostId)) { return; }
         // Original CartModel calls this while creating hosts inside its outer transaction.
         // Snapshot capture is local-only; it never checks upstream stock or writes.
-        $service=self::localService('付款前快照禁止访问上游',false);
+        $service=self::localService('付款前快照禁止访问上游');
         $service->capture($hostId,configuration('currency_code'),$custom);
     }
     public static function paid($orderId)
@@ -88,7 +86,7 @@ class PurchaseRuntime
         try {
             // Persist the durable work item first. A subsequent upstream problem
             // must never roll back or hide a successful customer payment.
-            $service=self::localService('付款入队禁止访问上游',false);
+            $service=self::localService('付款入队禁止访问上游');
             self::recoverPaidSnapshots($service,$orderId);
             $service->paid($orderId);
             $queued=true;
@@ -141,7 +139,7 @@ class PurchaseRuntime
         // Local snapshot repair never contacts upstream and remains available to
         // the administrator Pull action even when fulfillment writes are disabled.
         try {
-            $service=self::localService('历史订单快照修复禁止访问上游',false);
+            $service=self::localService('历史订单快照修复禁止访问上游');
             self::recoverPaidSnapshots($service,0,(int)$hostId);
             $orderId=(int)Db::name('host')->where('id',$hostId)->value('order_id');
             if ($orderId>0) { $service->paid($orderId); }
@@ -162,11 +160,11 @@ class PurchaseRuntime
             }
         }
     }
-    private static function localService($upstreamMessage,$requireVault=true)
+    private static function localService($upstreamMessage)
     {
         return new PurchaseService(function () use ($upstreamMessage) {
             throw new \DomainException($upstreamMessage);
-        },self::vault($requireVault));
+        },self::vault());
     }
     public static function beforePay($orderId)
     {

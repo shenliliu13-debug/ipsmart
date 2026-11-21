@@ -108,7 +108,8 @@ function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY'
                 $line=['id'=>'line-'.$row['cityCode'],'countryCode'=>$row['countryCode'],'cityCode'=>$row['cityCode'],
                     'businessTypeCode'=>$row['businessType'],'ispType'=>(int)$query['ispType'],'tag'=>$query['tag'],
                     'quantity'=>(int)$row['availableCount'],'active'=>true];
-                if($linePrice!==null)$line['price']=$linePrice;
+                $price=is_array($linePrice) ? ($linePrice[$row['cityCode']] ?? null) : $linePrice;
+                if($price!==null)$line['price']=$price;
                 if($lineCurrency!==null)$line['currency']=$lineCurrency;
                 $records[]=$line;
             }
@@ -159,6 +160,18 @@ function run($test)
         ]];
         eq(\server\ipipd\lib\ProductGroup::salePriceForVariant($resource,str_repeat('a',64),'24.00'),'30.00');
         eq(\server\ipipd\lib\ProductGroup::salePriceForVariant($resource,str_repeat('c',64),'24.00'),'24.00');
+    });
+    $test('M44B: native starting price may be below max cost when every route price covers its own cost',function () {
+        $resource=['countryCode'=>'USA','cityCode'=>'USANYSNYC','pricing'=>['mode'=>'profit_percent','value'=>'200.00','sale_price'=>'24.00','cost_basis'=>'10.00'],'variants'=>[
+            ['key'=>str_repeat('a',64),'businessType'=>'line','ispType'=>1,'tag'=>'NONE','upstream_cost'=>'10.00','sale_price'=>'30.00','available_count'=>18],
+            ['key'=>str_repeat('c',64),'businessType'=>'twitter','ispType'=>2,'tag'=>'RECOMMENDED','upstream_cost'=>'8.00','sale_price'=>'24.00','available_count'=>1595],
+        ]];
+        $pricing=\server\ipipd\lib\ProductGroup::pricing($resource);
+        eq($pricing['sale_price'],'24.00');eq($pricing['cost_basis'],'10.00');
+        eq($pricing['variant_prices'][str_repeat('a',64)],'30.00');
+        eq($pricing['variant_prices'][str_repeat('c',64)],'24.00');
+        $resource['variants'][1]['sale_price']='23.99';
+        rejects(function()use($resource){\server\ipipd\lib\ProductGroup::pricing($resource);},'售价与计价规则');
     });
     $test('M45: historical route keys remain stable after city grouping',function () {
         $legacy=hash('sha256',json_encode([5,'USANYSNYC','line',2,'NONE']));
@@ -285,13 +298,13 @@ function run($test)
             eq(\server\ipipd\logic\ClientMenu::eligible(array_merge($m,$change)),false);
         }
         eq(\server\ipipd\logic\ClientMenu::eligible(array_merge($m,['module'=>'mf_cloud,ipipd'])),true);
+        eq(\server\ipipd\logic\ClientMenu::withListFields('product_name,status'),'product_name,status,ip,due_time');
+        eq(\server\ipipd\logic\ClientMenu::withListFields('ip,due_time'),'ip,due_time');
     });
-    $test('M33: disabled customer delivery still displays safe escaped product identity',function () {
-        $html=(new \server\ipipd\Ipipd())->clientArea(['host'=>['id'=>19,'order_id'=>19,'status'=>'Pending','password'=>'NOT_FOR_CLIENT'],
-            'product'=>['name'=>'<script>bad</script>'],'server'=>['password'=>'SERVER_SECRET']]);
-        eq(strpos($html,'&lt;script&gt;')!==false,true); eq(strpos($html,'<script>'),false);
-        eq(strpos($html,'NOT_FOR_CLIENT'),false); eq(strpos($html,'SERVER_SECRET'),false);
-        eq(strpos($html,'开通中')!==false,true);
+    $test('M33: normal customer product details are available without a second deployment gate',function () {
+        $area=(new \server\ipipd\Ipipd())->clientArea(['host'=>['id'=>19,'order_id'=>19,'status'=>'Pending']]);
+        eq($area['template'],'template/client/delivery.html');
+        eq($area['vars']['ipipd_host_id'],19);
     });
     $test('M30: product name fits native varchar(100) without SQL truncation',function () {
         eq(CatalogRules::name(str_repeat('a',100)),str_repeat('a',100));
@@ -401,9 +414,17 @@ function run($test)
         eq($repo->products[100]['prices'],[30=>'35.00']);
         eq($result['items'][0]['price'],'35.00'); eq($result['items'][0]['currency'],'CNY');
     });
-    $test('M40: preview rejects a line without a trustworthy price and creates nothing',function () {
-        list($service,$repo)=fixture(null,1,5,null); rejects(function()use($service){$service->preview(query());});
-        eq($repo->previews,[]); eq($repo->products,[]);
+    $test('M40: preview omits an unpriced route instead of aborting the whole query',function () {
+        list($service,$repo)=fixture(null,1,5,null); $p=$service->preview(query());
+        eq($p['rows'],[]);eq($p['omitted_unpriced_variants'],1);
+        eq(count($repo->previews),1); eq($repo->products,[]);
+    });
+    $test('M40A: preview keeps priced routes when another route has no trustworthy price',function () {
+        $r=rows();$nyc=$r[0];$nyc['cityCode']='NYC';$r[]=$nyc;
+        list($service,$repo)=fixture($r,1,5,['SFO'=>'35.00','NYC'=>null]);
+        $p=$service->preview(query());
+        eq(count($p['rows']),1);eq($p['rows'][0]['resource']['cityCode'],'SFO');
+        eq($p['omitted_unpriced_variants'],1);eq($repo->products,[]);
     });
     $test('M41: one country preview asks once per actual business type, not once per city',function () {
         $r=rows();$nyc=$r[0];$nyc['cityCode']='NYC';$r[]=$nyc;
@@ -522,6 +543,31 @@ function run($test)
         eq($options[0]['cidrs'],[]);
         $selected=\server\ipipd\lib\LineOptions::selected($client,$resource,'NONE','');
         eq($selected['line_id'],'1466854517755744256');
+    });
+    $test('M49: all outbound transports share a strict optional proxy policy',function () {
+        $old=getenv('IPIPD_HTTP_PROXY');
+        try {
+            putenv('IPIPD_HTTP_PROXY');
+            eq(ApiClient::outboundProxyOptions(),[]);
+
+            putenv('IPIPD_HTTP_PROXY=http://127.0.0.1:7890');
+            eq(ApiClient::outboundProxyOptions(),[
+                CURLOPT_PROXY=>'http://127.0.0.1:7890',
+                CURLOPT_PROXYTYPE=>CURLPROXY_HTTP,
+            ]);
+
+            foreach ([
+                'https://user:pass@127.0.0.1:7890',
+                'socks5://127.0.0.1:7890',
+                'http://127.0.0.1:7890/path',
+                'http://127.0.0.1:70000',
+            ] as $invalid) {
+                putenv('IPIPD_HTTP_PROXY='.$invalid);
+                rejects(function () { ApiClient::outboundProxyOptions(); },'代理配置无效');
+            }
+        } finally {
+            putenv($old===false ? 'IPIPD_HTTP_PROXY' : 'IPIPD_HTTP_PROXY='.$old);
+        }
     });
 }
 
