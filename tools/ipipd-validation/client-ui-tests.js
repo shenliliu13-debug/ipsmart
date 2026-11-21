@@ -90,6 +90,8 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     assert.doesNotMatch(html,/不会预留库存|售价采用|未配置价格的周期不可购买|加入购物车不会扣费/);
     assert.doesNotMatch(html,/购买代理实例|加入 IDCsmart 购物车|id="ipipd-order-isp"/);
     assert.match(html,/>加入购物车</);
+    assert.match(html,/class="ipipd-order-button" href="\/cart\/shoppingCar\.htm">结账</);
+    assert.match(fs.readFileSync(path.join(base,'order.css'),'utf8'),/#ipipd-order \.ipipd-order-button\{[^}]*background:#1458d9;[^}]*color:#fff;/s);
     const old=deferred(),calls=[];
     const variantKey='a'.repeat(64);
     const lines=reply({country_name:'美国',city_name:'洛杉矶',currency_code:'CNY',isp_name:'原生 IP',region:{country_name:'美国',city_name:'洛杉矶'},options:[{variant_key:variantKey,business_type:'line',isp_type:2,tag:'NONE',tag_name:'普通',line_name:'普通',available_count:999,cidrs:[]}],default_tag:'NONE',default_variant_key:variantKey});
