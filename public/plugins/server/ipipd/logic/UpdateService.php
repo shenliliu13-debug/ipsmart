@@ -62,7 +62,13 @@ class UpdateService
             }
             $host=strtolower((string)(parse_url($effective,PHP_URL_HOST)??''));
             if (!in_array($host,['api.github.com','github.com','objects.githubusercontent.com','release-assets.githubusercontent.com'],true)) throw new \DomainException('GitHub 更新重定向地址无效');
-            if (!is_string($body) || strlen($body)>self::MAX_PACKAGE || $code!==200) throw new \DomainException('GitHub 更新查询失败');
+            if (!is_string($body)) {
+                $error=(int)curl_errno($ch);
+                if ($error===CURLE_OPERATION_TIMEDOUT) throw new \DomainException('连接 GitHub 超时，请稍后重试');
+                if (in_array($error,[CURLE_COULDNT_CONNECT,CURLE_COULDNT_RESOLVE_HOST,CURLE_SSL_CONNECT_ERROR],true)) throw new \DomainException('服务器暂时无法连接 GitHub，请检查网络或 DNS');
+                throw new \DomainException('GitHub 更新查询失败');
+            }
+            if (strlen($body)>self::MAX_PACKAGE || $code!==200) throw new \DomainException('GitHub 更新查询失败');
             return $body;
         } finally { curl_close($ch); }
     }

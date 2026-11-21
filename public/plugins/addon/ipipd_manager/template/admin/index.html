@@ -89,14 +89,21 @@
   var tokenStatus=document.getElementById('ipipd-token-status'), tokenToggle=document.getElementById('ipipd-token-toggle'), tokenEditor=document.getElementById('ipipd-token-editor');
   var tokenInput=document.getElementById('ipipd-github-token'), tokenSave=document.getElementById('ipipd-token-save'), tokenCancel=document.getElementById('ipipd-token-cancel'), tokenClear=document.getElementById('ipipd-token-clear');
   var packageInput=document.getElementById('ipipd-update-package'), packageName=document.getElementById('ipipd-update-filename'), packageButton=document.getElementById('ipipd-update-upload'), packageStatus=document.getElementById('ipipd-update-upload-status');
-  function call(method,path,data){
+  function call(method,path,data,timeoutMs){
     var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
     var jwt=window.localStorage ? window.localStorage.getItem('backJwt') : '';
     if(jwt) headers.Authorization='Bearer '+jwt;
     var options={method:method,headers:headers,credentials:'same-origin'};
+    var controller=timeoutMs>0&&window.AbortController?new window.AbortController():null,timer=null;
     if(data!==undefined){headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
+    if(controller){options.signal=controller.signal;timer=setTimeout(function(){controller.abort();},timeoutMs);}
     return fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/'+path,options).then(function(r){
       return r.json().catch(function(){return {status:r.status,msg:'后台响应无效（HTTP '+r.status+'）'};});
+    }).catch(function(e){
+      if(e&&e.name==='AbortError')throw new Error('检查更新超时，请确认服务器可以访问 GitHub 后重试');
+      throw e;
+    }).finally(function(){
+      if(timer!==null)clearTimeout(timer);
     });
   }
   function renderTokenStatus(data){
@@ -135,7 +142,7 @@
     versionBadge.classList.add('is-error');
   });
   loadTokenStatus();
-  check.addEventListener('click',function(){check.disabled=true;status.textContent='正在检查 GitHub Release…';call('GET','update/check').then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;});});
+  check.addEventListener('click',function(){check.disabled=true;check.textContent='检查中…';check.setAttribute('aria-busy','true');status.textContent='正在检查 GitHub Release，最长等待 40 秒…';call('GET','update/check',undefined,40000).then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;check.textContent='检查更新';check.removeAttribute('aria-busy');});});
   apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录；成功后仅保留最近 3 份备份。确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。已保留最近 3 份备份，请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
   packageInput.addEventListener('change',function(){
     var file=packageInput.files&&packageInput.files[0];

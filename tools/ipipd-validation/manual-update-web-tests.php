@@ -32,7 +32,7 @@ try{
     manualCheck('native administrator login',$jwt!=='');
     $versionResult=manualHttp('GET','/gkctlrjs/v1/ipipd/version',$jwt);
     $version=(string)($versionResult['json']['data']['version']??'');
-    manualCheck('manager version is v0.3.41 or newer',version_compare($version,'0.3.41','>='));
+    manualCheck('manager version is v0.3.42 or newer',version_compare($version,'0.3.42','>='));
     $zip=new ZipArchive();
     if($zip->open($zipPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('zip open');
     addTreeToZip($zip,$site,'public/plugins/server/ipipd');

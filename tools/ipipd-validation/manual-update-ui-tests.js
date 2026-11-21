@@ -7,6 +7,7 @@ const html=fs.readFileSync(path.join(root,'addon/ipipd_manager/template/admin/in
 const css=fs.readFileSync(path.join(root,'addon/ipipd_manager/template/admin/manager.css'),'utf8');
 const controller=fs.readFileSync(path.join(root,'server/ipipd/controller/admin/UpdateController.php'),'utf8');
 const routes=fs.readFileSync(path.join(root,'server/ipipd/route.php'),'utf8');
+const updater=fs.readFileSync(path.join(root,'server/ipipd/logic/UpdateService.php'),'utf8');
 let passed=0;
 const test=(name,fn)=>{fn();passed++;console.log('PASS '+name);};
 test('U01 manual install section is below the existing module updater',()=>{
@@ -40,5 +41,15 @@ test('U05 responsive file picker and status styles are shipped',()=>{
   assert.match(css,/\.ipipd-manual-update-status\.is-ready/);
   assert.match(css,/\.ipipd-manual-update-status\.is-error/);
   assert.match(css,/grid-template-columns: 1fr/);
+});
+test('U06 update check always exits its busy state and times out with a message',()=>{
+  assert.match(html,/AbortController/);
+  assert.match(html,/update\/check',undefined,40000/);
+  assert.match(html,/check\.textContent='检查中…'/);
+  assert.match(html,/正在检查 GitHub Release，最长等待 40 秒/);
+  assert.match(html,/检查更新超时/);
+  assert.match(html,/check\.removeAttribute\('aria-busy'\)/);
+  assert.match(updater,/CURLE_OPERATION_TIMEDOUT/);
+  assert.match(updater,/连接 GitHub 超时/);
 });
 console.log('MANUAL UPDATE UI RESULT passed='+passed+' failed=0');
