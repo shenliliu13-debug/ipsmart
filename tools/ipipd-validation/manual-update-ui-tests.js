@@ -1,0 +1,44 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const root=path.join(__dirname,'../../public/plugins');
+const html=fs.readFileSync(path.join(root,'addon/ipipd_manager/template/admin/index.html'),'utf8');
+const css=fs.readFileSync(path.join(root,'addon/ipipd_manager/template/admin/manager.css'),'utf8');
+const controller=fs.readFileSync(path.join(root,'server/ipipd/controller/admin/UpdateController.php'),'utf8');
+const routes=fs.readFileSync(path.join(root,'server/ipipd/route.php'),'utf8');
+let passed=0;
+const test=(name,fn)=>{fn();passed++;console.log('PASS '+name);};
+test('U01 manual install section is below the existing module updater',()=>{
+  assert.ok(html.indexOf('手动安装与更新')>html.indexOf('模块升级'));
+  assert.match(html,/id="ipipd-update-package"/);
+  assert.match(html,/type="file"/);
+  assert.match(html,/accept="\.zip/);
+  assert.match(html,/id="ipipd-update-upload"/);
+});
+test('U02 browser uploads multipart ZIP without a JSON content type',()=>{
+  assert.match(html,/new FormData\(\)/);
+  assert.match(html,/body\.append\('package',file\)/);
+  assert.match(html,/update\/upload/);
+  assert.match(html,/52428800/);
+});
+test('U03 upload feedback updates the installed version and reports errors',()=>{
+  assert.match(html,/setVersion\(r\.data\.version\)/);
+  assert.match(html,/同版本修复/);
+  assert.match(html,/安装失败，当前版本未切换/);
+  assert.match(html,/class="[^"]*manual-update-status/);
+});
+test('U04 server route is POST-only behind the administrator controller',()=>{
+  assert.match(routes,/Route::post\('update\/upload'/);
+  assert.match(routes,/UpdateController@upload/);
+  assert.match(controller,/request\(\)->file\('package'\)/);
+  assert.match(controller,/installUploadedPackage/);
+  assert.match(controller,/get_admin_id\(\)!==1/);
+});
+test('U05 responsive file picker and status styles are shipped',()=>{
+  assert.match(css,/\.ipipd-manual-update-controls/);
+  assert.match(css,/\.ipipd-manual-update-status\.is-ready/);
+  assert.match(css,/\.ipipd-manual-update-status\.is-error/);
+  assert.match(css,/grid-template-columns: 1fr/);
+});
+console.log('MANUAL UPDATE UI RESULT passed='+passed+' failed=0');

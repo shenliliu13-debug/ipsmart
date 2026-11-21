@@ -89,10 +89,12 @@ class CatalogController extends BaseController
                 throw new \InvalidArgumentException('请选择有效分组和导入项');
             }
             $menu=$this->request->param('client_menu_id');
-            if (!is_scalar($menu) || !preg_match('/^[1-9][0-9]{0,9}$/D',(string)$menu)) { throw new \InvalidArgumentException('请选择客户中心展示栏目；商品分组不能代替栏目关联'); }
+            if ($menu!==null && $menu!=='' && (!is_scalar($menu) || !preg_match('/^[0-9]{1,10}$/D',(string)$menu))) {
+                throw new \InvalidArgumentException('客户中心展示栏目无效');
+            }
             $tokens=$this->request->param('preview_tokens');
             $token=$tokens===null ? $this->request->param('preview_token') : $service->mergePreviews($tokens);
-            return $service->import($token,(int)$group,$selected,(int)$menu);
+            return $service->import($token,(int)$group,$selected,($menu===null || $menu==='')?0:(int)$menu);
         });
     }
 }

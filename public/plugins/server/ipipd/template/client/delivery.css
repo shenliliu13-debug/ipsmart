@@ -112,7 +112,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-#ipipd-delivery #ipipd-delivery-created {
+#ipipd-delivery #ipipd-delivery-created,
+#ipipd-delivery #ipipd-delivery-expiry {
   font-size: 12px;
   letter-spacing: -.1px;
   white-space: nowrap;

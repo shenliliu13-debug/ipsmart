@@ -8,7 +8,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function page(readyState, confirm = true, failQuery = 0) {
   function node() { return {value:'',dataset:{},children:[],listeners:{},textContent:'',disabled:false,
     addEventListener(n,f) { this.listeners[n]=f; }, appendChild(n) { this.children.push(n); },
-    replaceChildren() { this.children=[]; }, setAttribute() {}}; }
+    replaceChildren() { this.children=[]; }, setAttribute() {},
+    scrollIntoView() { this.scrolledIntoView=true; }}; }
   const fields={}, calls=[], events={}, behavior={}, confirmations=[];
   const root=node(); root.dataset.serverId='0';
   root.querySelector = selector => selector==='#ipipd-business'?null:(fields[selector] || (fields[selector]=node()));
@@ -24,7 +25,7 @@ function page(readyState, confirm = true, failQuery = 0) {
     return {data:{status:200,data}};
   };
   let queryCount=0;
-  const context=vm.createContext({document,setTimeout:fn=>fn(),window:{confirm:message=>{confirmations.push(message);return confirm;},location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},Axios:async req=>{
+  const context=vm.createContext({document,setTimeout:fn=>fn(),window:{confirm:message=>{confirmations.push(message);return confirm;},prompt:(message,value)=>{behavior.promptMessage=message;behavior.promptDefault=value;return behavior.promptValue===undefined?value:behavior.promptValue;},location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},Axios:async req=>{
     calls.push(req);
     if(req.url.endsWith('/options')) return reply({currency_code:'CNY',servers:[{id:7,name:'sandbox',url:'https://api-sandbox.ipipd.com'}],groups:[],client_menus:[],mapped_products:[]});
     if(req.url.includes('/directory?')) {
@@ -46,6 +47,7 @@ function page(readyState, confirm = true, failQuery = 0) {
       const variants=behavior.mixedCosts?[primary,{key:groupKey+'-recommended',businessType:'twitter',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:'8.00',currency:'CNY'}]:[primary];
       return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY',variants}]});
     }
+    if(req.url.endsWith('/client_menu')) return reply({id:2501,name:req.data.name,created:true});
     if(req.url.endsWith('/import')) return reply({items:[{product_id:7,action:'preserved'}]});
     throw new Error('unexpected route');
   }});
@@ -76,9 +78,19 @@ async function preview(p) {
     const call=p.calls.find(c=>c.url.endsWith('/import'));
     assert.equal(JSON.stringify(call.data.selected),JSON.stringify([{key:'group-USACALLAX',preserve:true}]));
     assert.equal(JSON.stringify(call.data.preview_tokens),JSON.stringify(['token-1']));
-    assert.equal(call.data.product_group_id,'2'); assert.equal(call.data.client_menu_id,'2402');
+    assert.equal(call.data.product_group_id,'2'); assert.equal(call.data.client_menu_id,2402);
     assert.match(p.confirmations[0],/已经导入（商品 #7）/);
     assert.equal(p.get('import').disabled,true); assert.match(p.get('message').textContent,/保留已有商品/);
+  });
+  await test('C03B customer menu is optional and native navigation remains selectable',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.doesNotMatch(html,/不关联栏目/);
+    assert.match(html,/请选择栏目/);
+    const p=page('complete'); await preview(p); p.get('menu').value='';
+    await p.get('import').listeners.click();
+    const call=p.calls.find(c=>c.url.endsWith('/import'));
+    assert.equal(call.data.client_menu_id,0);
+    assert.equal(p.calls.some(c=>c.url.endsWith('/import')),true);
   });
   await test('C03A cross-tag merge retains the one legacy product found by a later query',async()=>{
     const p=page('complete');await flush();
@@ -158,11 +170,12 @@ async function preview(p) {
     assert.doesNotMatch(p.get('rows').children[0].children[2].children[0].textContent,/波士顿|加拿大/);
     assert.match(p.get('city').children[1].textContent,/美国-洛杉矶/);
   });
-  await test('C15 changing inventory scope clears old saleable filters and prevents stale imports',async()=>{
-    const p=page('complete');await preview(p);p.get('tag').listeners.input();
-    assert.deepEqual(p.get('country').children.map(n=>n.value),['']);
-    assert.deepEqual(p.get('city').children.map(n=>n.value),['']);
-    assert.equal(p.get('country').disabled,true);assert.equal(p.get('import').disabled,true);
+  await test('C15 changing inventory scope keeps valid geography but prevents stale imports',async()=>{
+    const p=page('complete');await preview(p);p.get('country').value='USA';await p.get('country').listeners.input();p.get('tag').listeners.input();
+    assert.deepEqual(p.get('country').children.map(n=>n.value),['','USA','CAN']);
+    assert.deepEqual(p.get('city').children.map(n=>n.value),['','USACALLAX']);
+    assert.equal(p.get('country').value,'USA');assert.equal(p.get('city').value,'USACALLAX');
+    assert.equal(p.get('country').disabled,false);assert.equal(p.get('import').disabled,true);
   });
   await test('C16 changing geography makes no calls and invalidates checked rows before import',async()=>{
     const p=page('complete');await preview(p);const count=p.calls.length;
@@ -194,6 +207,23 @@ async function preview(p) {
     const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
     assert.doesNotMatch(html,/id=["']ipipd-business["']/);assert.doesNotMatch(source,/element\('business'\)/);
     const p=page('complete');await preview(p);assert.equal(p.get('business'),null);
+  });
+  await test('C20A customer navigation creation stays in native IDCsmart navigation',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.doesNotMatch(html,/ipipd-create-menu|新建客户中心栏目|ipipd-menu-name|新栏目名称/);
+    assert.doesNotMatch(source,/window\.prompt/);
+    const p=page('complete');await flush();
+    assert.equal(p.calls.some(c=>c.url.endsWith('/client_menu')&&Object.hasOwn(c.data,'name')),false);
+  });
+  await test('C20B database repair stays out of the normal import workflow',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.doesNotMatch(html,/ipipd-initialize|初始化 \/ 补建模块表/);
+    assert.doesNotMatch(source,/element\('initialize'\)/);
+  });
+  await test('C20C native navigation owns existing-product management',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.doesNotMatch(html,/已有商品与栏目管理|ipipd-existing-products|ipipd-assign-menu/);
+    assert.doesNotMatch(source,/showExistingProducts|mappedProducts|element\('assign-menu'\)/);
   });
   await test('C21 all ISP choices multiply only region and ISP, never business types',async()=>{
     const p=page('complete');await flush();p.get('server').value='7';p.get('country').value='USA';p.get('tag').value='NONE';p.get('isp').value='';
@@ -403,6 +433,18 @@ async function preview(p) {
     assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,0);
     assert.equal(p.get('rows').children.length,0);assert.equal(p.get('import').disabled,true);
   });
+  await test('C38A changing ISP or tag preserves valid country and city selections',async()=>{
+    const p=page('complete');await flush();p.get('server').value='7';p.get('isp').value='2';p.get('tag').value='NONE';
+    await p.get('server').listeners.change();
+    p.get('country').value='USA';await p.get('country').listeners.input();
+    p.get('city').value='USACALLAX';await p.get('city').listeners.input();
+    p.get('isp').value='';await p.get('isp').listeners.input();
+    assert.equal(p.get('country').value,'USA');
+    assert.equal(p.get('city').value,'USACALLAX');
+    p.get('tag').value='NONE';await p.get('tag').listeners.input();
+    assert.equal(p.get('country').value,'USA');
+    assert.equal(p.get('city').value,'USACALLAX');
+  });
   await test('C39 summary failure cannot fall back to tree or old interface locations',async()=>{
     const p=page('complete');await flush();p.get('server').value='7';await p.get('server').listeners.change();
     p.behavior.summaryFail=true;p.get('server').value='9';await p.get('server').listeners.change();
@@ -417,6 +459,12 @@ async function preview(p) {
     assert.match(p.get('message').textContent,/上游连接超时，请重新查询/);
     assert.doesNotMatch(p.get('message').textContent,/undefined/);
     assert.equal(p.get('import').disabled,true);
+  });
+  await test('C41 execution errors scroll the status message into view',async()=>{
+    const p=page('complete');await flush();p.get('country').value='';p.get('city').value='';
+    await p.get('preview').listeners.click();
+    assert.match(p.get('message').textContent,/请先选择/);
+    assert.equal(p.get('message').scrolledIntoView,true);
   });
   console.log('CATALOG UI RESULT passed='+passed+' failed=0');
 })().catch(e=>{console.error(e);process.exitCode=1;});

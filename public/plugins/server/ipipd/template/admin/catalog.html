@@ -2,9 +2,7 @@
 <section id="ipipd-catalog" class="ipipd-card ipipd-module-card" data-server-id="{$ipipd_server_id|default=0}">
   <div class="ipipd-section-heading">
     <div>
-      <span class="ipipd-section-kicker">资源中心</span>
       <h2>查询资源并导入商品</h2>
-      <p>选择接口和地区，预览真实库存与上游价格，再导入为 IDCsmart 原生商品。</p>
     </div>
     <span class="ipipd-section-chip">超级管理员</span>
   </div>
@@ -18,8 +16,7 @@
     <div class="ipipd-grid">
       <label>上游接口<select id="ipipd-server"><option value="">请选择接口</option></select></label>
       <label>导入到二级商品分组<select id="ipipd-group"><option value="">请选择分组</option></select></label>
-      <label>客户中心展示栏目（导入时必选）<select id="ipipd-menu"><option value="">请选择栏目</option></select></label>
-      <label>新栏目名称<input id="ipipd-menu-name" value="IPIPD 代理" maxlength="100" /></label>
+      <label>客户中心展示栏目<select id="ipipd-menu"><option value="">请选择栏目</option></select></label>
       <label>有库存国家 / 地区<select id="ipipd-country" disabled><option value="">选择接口后自动加载</option></select></label>
       <label>有库存城市（可选）<select id="ipipd-city" disabled><option value="">选择接口后自动加载</option></select></label>
       <label>ISP 类型<select id="ipipd-isp"><option value="2">原生</option><option value="1">广播</option><option value="">全部线路类型</option></select></label>
@@ -28,8 +25,6 @@
     <div class="ipipd-actions ipipd-actions-primary">
       <button id="ipipd-preview" class="ipipd-button ipipd-button-primary" type="button">查询并预览资源</button>
       <button id="ipipd-dictionaries" class="ipipd-button" type="button">刷新可用地区</button>
-      <button id="ipipd-create-menu" class="ipipd-button ipipd-button-text" type="button">新建客户中心栏目</button>
-      <button id="ipipd-initialize" class="ipipd-button ipipd-button-text" type="button">初始化 / 补建模块表</button>
     </div>
     <p id="ipipd-directory-summary" class="ipipd-directory-summary">选择接口后自动获取上游有库存地区摘要，不逐国扫描、不生成商品预览。</p>
     <p class="ipipd-inline-note">先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。地区摘要仅用于选择位置；实际可下单库存和业务参数以预览接口为准，不使用摘要中的线路或网段拼接下单参数。库存不预留，导入不会采购。</p>
@@ -73,15 +68,6 @@
     <div id="ipipd-imported-products" aria-live="polite"></div>
     <p class="ipipd-inline-note">重复导入会保留已有商品名称、价格、分组和上下架状态。价格缺失或币种不一致时不会生成可导入商品。</p>
   </fieldset>
-  <details class="ipipd-more-settings">
-    <summary>已有商品与栏目管理</summary>
-    <div>
-      <p>后台商品分组与客户中心栏目分别配置。新导入商品使用 30 天周期和预览中的销售价格初始化 IDCsmart 原生起售价，并直接上架；重复导入保留已有名称、价格、分组和上下架状态。</p>
-      <label>给已导入商品补充栏目关联（可多选）<select id="ipipd-existing-products" multiple size="4"></select></label>
-      <button id="ipipd-assign-menu" class="ipipd-button" type="button">将所选已有商品关联到所选栏目</button>
-      <p>补关联不会改价、改商品分组、开售或采购。已属于其他栏目的商品不会被自动移动。</p>
-    </div>
-  </details>
   <details class="ipipd-more-settings">
     <summary>查询与导入规则</summary>
     <div>

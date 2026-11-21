@@ -14,6 +14,20 @@ class ClientMenu
             && (int)($menu['is_cross_module'] ?? 0)===1
             && in_array('ipipd',explode(',', $menu['module'] ?? ''),true);
     }
+    /**
+     * Every native product-list navigation can receive an IPIPD product. A
+     * menu may initially target a concrete module such as mf_dcim; attaching
+     * IPIPD converts that same menu to the native cross-module list while
+     * preserving its existing modules, resource modules and products.
+     */
+    public static function productMenu(array $menu)
+    {
+        $modules=array_filter(explode(',',(string)($menu['module'] ?? '')));
+        $resModules=json_decode((string)($menu['res_module'] ?? '[]'),true);
+        return ($menu['type'] ?? '')==='home'
+            && ($menu['menu_type'] ?? '')==='module'
+            && ($modules || (is_array($resModules) && $resModules));
+    }
     public static function withListFields($value)
     {
         $fields=is_array($value) ? $value : explode(',',(string)$value);
@@ -45,7 +59,7 @@ class ClientMenu
         $rows=Db::name('menu')->where('type','home')->order('order','asc')->select()->toArray();
         $out=[];
         foreach ($rows as $row) {
-            if (self::eligible($row)) { $out[]=['id'=>(int)$row['id'],'name'=>$row['name'],'parent_id'=>(int)$row['parent_id']]; }
+            if (self::productMenu($row)) { $out[]=['id'=>(int)$row['id'],'name'=>$row['name'],'parent_id'=>(int)$row['parent_id']]; }
         }
         return $out;
     }
@@ -87,7 +101,7 @@ class ClientMenu
             $rows=Db::name('menu')->where('type','home')->order('id')->lock(true)->select()->toArray();
             $target=null;
             foreach ($rows as $row) { if ((int)$row['id']===$menuId) { $target=$row; } }
-            if (!$target || !self::eligible($target)) { throw new \DomainException('请选择支持 IPIPD 的客户中心跨模块栏目'); }
+            if (!$target || !self::productMenu($target)) { throw new \DomainException('请选择客户中心产品列表栏目'); }
             foreach ($productIds as $id) {
                 $mapping=Db::name('module_ipipd_product')->where('product_id',$id)->where('server_id',$serverId)->find();
                 $product=Db::name('product')->where('id',$id)->find();
@@ -95,16 +109,9 @@ class ClientMenu
                     throw new \DomainException('所选商品不是该 IPIPD 接口的有效映射');
                 }
             }
-            foreach ($rows as $row) {
-                if ((int)$row['id']===$menuId || !in_array($row['menu_type'],['module','res_module'],true)) { continue; }
-                $ids=json_decode($row['product_id'],true);
-                if (is_array($ids) && array_intersect($productIds,array_map('intval',$ids))) {
-                    throw new \DomainException('商品已关联其他栏目，请在系统导航管理中明确调整，导入不会自动移动');
-                }
-                if (empty($ids) && in_array('ipipd',explode(',',$row['module']),true)) {
-                    throw new \DomainException('其他栏目已按 IPIPD 模块展示全部商品，请先在导航管理中明确划分');
-                }
-            }
+            // Native IDCsmart navigation permits the same product in multiple
+            // cross-module menus. This operation is additive and must not turn
+            // navigation ownership into an artificial one-menu-only gate.
             $existing=json_decode($target['product_id'],true);
             if (!is_array($existing)) { throw new \DomainException('目标栏目商品关联格式错误，请在导航管理中修正'); }
             // An empty native product list means all products of the selected modules. Preserve
@@ -118,9 +125,14 @@ class ClientMenu
                 if ($res) { $existing=array_merge($existing,Db::name('upstream_product')->whereIn('res_module',$res)->column('product_id')); }
             }
             $merged=array_values(array_unique(array_merge(array_map('intval',$existing),$productIds))); sort($merged);
+            $modules=array_values(array_unique(array_filter(explode(',',(string)$target['module']))));
+            if (!in_array('ipipd',$modules,true)) { $modules[]='ipipd'; }
+            $selectFields=(string)($target['select_field'] ?? '');
             Db::name('menu')->where('id',$menuId)->update([
+                'module'=>implode(',',$modules),
+                'is_cross_module'=>1,
                 'product_id'=>json_encode($merged),
-                'select_field'=>self::withListFields($target['select_field'] ?? '')
+                'select_field'=>$selectFields!=='' ? self::withListFields($selectFields) : implode(',',self::DEFAULT_LIST_FIELDS)
             ]);
             active_log('IPIPD 客户中心栏目 #'.$menuId.' 关联商品 '.implode(',',$productIds),'product',0);
             return ['menu_id'=>$menuId,'product_ids'=>$productIds,'url'=>'crossModule.htm?m='.$menuId];

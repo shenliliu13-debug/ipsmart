@@ -50,6 +50,31 @@ $test('E07 read-only adapter uses instance search and rejects procurement',funct
     });
     eqP($api->inspect('PX1'),$inst);eqP($api->canSubmit(),false);rejectP(function()use($api){$api->create([],'FORBIDDEN');});eqP($paths,['/openapi/v2/static/instances']);
 });
+$test('E07b pull failure reports safe connection and HTTP details',function(){
+    $timeout=new ExpiryApi('https://api-sandbox.ipipd.com','fake-app','fake-secret',function(){
+        throw new DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');
+    });
+    try{$timeout->inspect('PX1');throw new RuntimeException('expected timeout');}
+    catch(DomainException $e){eqP($e->getMessage(),'IPIPD 连接超时；请检查服务器出网或代理设置');}
+    $unavailable=new ExpiryApi('https://api-sandbox.ipipd.com','fake-app','fake-secret',function(){
+        return ['status'=>503,'body'=>'upstream unavailable'];
+    });
+    try{$unavailable->inspect('PX1');throw new RuntimeException('expected HTTP failure');}
+    catch(DomainException $e){eqP($e->getMessage(),'IPIPD 服务暂时异常（HTTP 503），请稍后重试');}
+});
+$test('E07c transient instance query is retried once without retrying writes',function()use($inst){
+    $calls=0;
+    $api=new ExpiryApi('https://api-sandbox.ipipd.com','fake-app','fake-secret',function()use(&$calls,$inst){
+        $calls++;
+        if($calls===1)throw new DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');
+        return ['status'=>200,'body'=>json_encode(['success'=>true,'code'=>'SUCCESS','data'=>[
+            'current'=>0,'size'=>2,'total'=>1,'records'=>[$inst]
+        ]])];
+    });
+    eqP($api->inspect('PX1'),$inst);
+    eqP($calls,2);
+    eqP($api->canSubmit(),false);
+});
 $test('E08 real DB pending bill, cache redaction and no business mutations',function()use($service,$gateway,$clock){
     list($renew,$g,$h)=renewFixtureP($service,$gateway,$clock);$bill=$renew->create($h,7,30,renewKeyP(),'20.00');
     $instance=Db::name('module_ipipd_delivery')->where('host_id',$h)->find();

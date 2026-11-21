@@ -9,6 +9,23 @@ if (!Db::query("SHOW TABLES LIKE 'fixture_plugin'")) {
     preg_match('/CREATE TABLE `idcsmart_plugin` \(.*?\) ENGINE=[^;]+;/s',$sql,$match);
     Db::execute(str_replace('`idcsmart_plugin`','`fixture_plugin`',$match[0]));
 }
+if (!Db::query("SHOW TABLES LIKE 'fixture_addon_idcsmart_renew'")) {
+    Db::execute("CREATE TABLE fixture_addon_idcsmart_renew (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        client_id INT UNSIGNED NOT NULL DEFAULT 0,
+        host_id INT UNSIGNED NOT NULL DEFAULT 0,
+        new_billing_cycle VARCHAR(255) NOT NULL DEFAULT '',
+        new_billing_cycle_time INT UNSIGNED NOT NULL DEFAULT 0,
+        new_billing_cycle_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        status ENUM('Completed','Pending') NOT NULL DEFAULT 'Pending',
+        create_time INT UNSIGNED NOT NULL DEFAULT 0,
+        base_price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        client_level_discount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        is_continuous_renew TINYINT(1) NOT NULL DEFAULT 0,
+        natural_month_due_time INT UNSIGNED NOT NULL DEFAULT 0,
+        KEY host_id(host_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
 class FakeRenewalGateway implements \server\ipipd\lib\RenewalGateway {
     public $calls=0,$lost=false,$conflict=false,$failure=false,$preflightFail=false,$preflightUnavailable=false,$callback=null,$empty=false,$writes=true,$orders=[];
     public function fingerprint(){return hash('sha256',"https://api-sandbox.ipipd.com\nfixture-app");}
@@ -211,4 +228,99 @@ $test('Y14: confirmed field defaults are versioned; omissions pass, explicit con
     $r=$svc->create($h,7,30,renewKeyP(),'20.00');renewPaidP($svc,$r);$svc->step($r['id']);
     foreach($g->orders as &$order){unset($order['instance']['autoRenew'],$order['instance']['ispType']);}unset($order);
     $clock->now+=200;$svc->step($r['id']);eqP(renewStateP($r['id']),'delivered');eqP($g->calls,1);
+});
+$test('Y15: paid native renewal is adopted without creating another bill and submits upstream once',function()use($service,$gateway,$clock){
+    list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);
+    $old=(int)Db::name('host')->where('id',$h)->value('due_time');
+    $expected=$old+2592000;
+    Db::name('host')->where('id',$h)->update([
+        'due_time'=>$expected,
+        'billing_cycle_time'=>2592000,
+        'billing_cycle_name'=>'30 天',
+    ]);
+    $order=seedP('order',['client_id'=>7,'status'=>'Paid','amount'=>'20.00','amount_unpaid'=>'0.00','type'=>'renew']);
+    $native=seedP('addon_idcsmart_renew',[
+        'client_id'=>7,'host_id'=>$h,'new_billing_cycle'=>'30 天','new_billing_cycle_time'=>2592000,
+        'new_billing_cycle_amount'=>'20.00','status'=>'Completed','create_time'=>$clock->now,'base_price'=>'20.00'
+    ]);
+    $item=seedP('order_item',[
+        'order_id'=>$order,'client_id'=>7,'host_id'=>$h,'product_id'=>5,'type'=>'renew',
+        'rel_id'=>$native,'amount'=>'20.00','description'=>'native renewal'
+    ]);
+    $orders=(int)Db::name('order')->count();
+    $row=$s->adoptNative($h,$order);
+    eqP(renewStateP($row['id']),'ready');
+    eqP((int)Db::name('order')->count(),$orders);
+    eqP((int)Db::name('module_ipipd_renewal')->where('id',$row['id'])->value('item_id'),(int)$item);
+    $s->step($row['id']);eqP($g->calls,1);eqP(renewStateP($row['id']),'processing');
+    $clock->now+=200;$s->step($row['id']);
+    eqP(renewStateP($row['id']),'delivered');
+    eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->value('expires_at'),$expected);
+    eqP((int)Db::name('host')->where('id',$h)->value('due_time'),$expected);
+    eqP(Db::name('module_ipipd_renewal')->where('id',$row['id'])->value('notice_state'),'native');
+    eqP($s->adoptNative($h,$order)['id'],$row['id']);eqP($g->calls,1);
+});
+$test('Y16: native renewal gets one route-aware cycle price for the current host',function()use($service,$gateway,$clock){
+    list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);
+    $result=(new \server\ipipd\Ipipd())->durationPrice(['host'=>['id'=>$h]]);
+    eqP($result['status'],200,$result['msg'] ?? '');
+    eqP(count($result['data']),1);
+    eqP($result['data'][0]['duration'],2592000);
+    eqP($result['data'][0]['billing_cycle'],'30 天');
+    eqP($result['data'][0]['price'],'20.00');
+});
+$test('Y17: native renewal writes without the retired manual feature gate',function(){
+    putenv('IPIPD_RENEWAL_ENABLED');putenv('IPIPD_RENEWAL_WRITES_ENABLED');
+    eqP(\server\ipipd\logic\RenewalRuntime::writes(),false);
+    rejectP(function(){\server\ipipd\logic\RenewalRuntime::service();});
+    $runtime=\server\ipipd\logic\RenewalRuntime::nativeService();
+    $property=(new ReflectionClass($runtime))->getProperty('factory');$property->setAccessible(true);
+    $factory=$property->getValue($runtime);
+    $native=$factory(5);
+    eqP($native->canSubmit(),true);
+});
+$test('Y18: native pull reconciles an accepted paid renewal before comparing expiries',function()use($service,$gateway,$clock){
+    list($s,$g,$h)=renewFixtureP($service,$gateway,$clock);
+    $delivery=Db::name('module_ipipd_delivery')->where('host_id',$h)->find();
+    $old=(int)$delivery['expires_at'];
+    $expected=$old+2592000;
+    Db::name('host')->where('id',$h)->update([
+        'due_time'=>$expected,
+        'billing_cycle_time'=>2592000,
+        'billing_cycle_name'=>'30 天',
+    ]);
+    $order=seedP('order',['client_id'=>7,'status'=>'Paid','amount'=>'20.00','amount_unpaid'=>'0.00','type'=>'renew']);
+    $native=seedP('addon_idcsmart_renew',[
+        'client_id'=>7,'host_id'=>$h,'new_billing_cycle'=>'30 天','new_billing_cycle_time'=>2592000,
+        'new_billing_cycle_amount'=>'20.00','status'=>'Completed','create_time'=>$clock->now,'base_price'=>'20.00'
+    ]);
+    $item=seedP('order_item',[
+        'order_id'=>$order,'client_id'=>7,'host_id'=>$h,'product_id'=>5,'type'=>'renew',
+        'rel_id'=>$native,'amount'=>'20.00','description'=>'native renewal'
+    ]);
+    $row=$s->adoptNative($h,$order);
+    $s->step($row['id']);
+    eqP($g->calls,1);
+    eqP(renewStateP($row['id']),'processing');
+    eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->value('expires_at'),$old);
+    $gateway->inspectResult=[
+        'proxyId'=>$delivery['proxy_id'],'status'=>2,'ip'=>$delivery['ip'],'port'=>(int)$delivery['port'],
+        'username'=>'fixture-user','password'=>'fixture-only-proxy-password',
+        'activatedAt'=>'1800000000000','expiresAt'=>(string)($old*1000),
+    ];
+    $pending=$service->syncExisting($h,'admin:1');
+    eqP($pending['state'],'renewal_pending');
+    eqP($pending['renewal_state'],'processing');
+    Db::name('module_ipipd_renewal')->where('id',$row['id'])->update(['next_at'=>$clock->now+3600]);
+    $reconciled=\server\ipipd\logic\RenewalRuntime::reconcileForHost($h,$s);
+    eqP($reconciled['state'],'delivered');
+    eqP($g->calls,1);
+    eqP((int)Db::name('module_ipipd_delivery')->where('host_id',$h)->value('expires_at'),$expected);
+    eqP((int)Db::name('host')->where('id',$h)->value('due_time'),$expected);
+    $gateway->inspectResult['expiresAt']=(string)($expected*1000);
+    $synced=$service->syncExisting($h,'admin:1');
+    eqP($synced['state'],'delivered');
+    eqP($g->calls,1);
+    eqP(renewStateP($row['id']),'delivered');
+    eqP((int)Db::name('module_ipipd_renewal')->where('host_id',$h)->count(),1);
 });

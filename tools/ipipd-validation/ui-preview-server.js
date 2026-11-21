@@ -39,7 +39,7 @@ const server = http.createServer((req, res) => {
   }
   const asset = url.pathname === '/plugins/server/ipipd/template/admin/catalog.css' ? 'catalog.css' :
     url.pathname === '/plugins/server/ipipd/template/admin/catalog.js' ? 'catalog.js' : null;
-  const clientAsset=['delivery.css','delivery.js','order.css','order.js'].find(name=>url.pathname==='/plugins/server/ipipd/template/client/'+name);
+  const clientAsset=['delivery.css','delivery.js','renewal.css','renewal.js','order.css','order.js'].find(name=>url.pathname==='/plugins/server/ipipd/template/client/'+name);
   if (clientAsset) {
     res.writeHead(200,{'Content-Type':clientAsset.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store'});
     res.end(fs.readFileSync(path.join(clientDirectory,clientAsset))); return;

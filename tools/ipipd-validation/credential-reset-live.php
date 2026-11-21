@@ -56,7 +56,7 @@ try {
 
     $jwt=resetLogin('ipipd-local@example.invalid');
     $status=resetHttp('GET','/console/v1/ipipd/host/24/delivery',[],$jwt);
-    resetCheck('owner status enables explicit reset only under the reset gate',($status['json']['status']??0)===200 &&
+    resetCheck('eligible owner status enables explicit credential reset',($status['json']['status']??0)===200 &&
         ($status['json']['data']['credentials_reset_available']??false)===true &&
         !isset($status['json']['data']['credentials']));
     $before=resetHttp('POST','/console/v1/ipipd/host/24/credentials',[],$jwt);

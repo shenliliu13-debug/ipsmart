@@ -39,5 +39,9 @@ try{
     $ip=$pdo->query('SELECT ip FROM idcsmart_module_ipipd_delivery WHERE host_id=22')->fetchColumn();
     $native=$pdo->query('SELECT dedicate_ip FROM idcsmart_host_ip WHERE host_id=22')->fetchColumn();
     nsAssert('NSW11 native IP table matches delivered upstream instance',$native===$ip);
+    $addition=$pdo->query('SELECT username,password,port FROM idcsmart_host_addition WHERE host_id=22')->fetch(PDO::FETCH_ASSOC);
+    $port=$pdo->query('SELECT port FROM idcsmart_module_ipipd_delivery WHERE host_id=22')->fetchColumn();
+    nsAssert('NSW12 native account and port tables match delivered instance',
+        is_array($addition) && $addition['username']!=='' && $addition['password']!=='' && (int)$addition['port']===(int)$port);
     echo 'NATIVE SYNC WEB RESULT passed='.$passed.' failed=0; real sandbox query, no procurement or renewal'.PHP_EOL;
 }catch(Throwable $e){echo 'FAIL '.($e instanceof PDOException?'database check':$e->getMessage()).PHP_EOL;exit(1);}

@@ -172,13 +172,6 @@
 #ipipd-manager nav a span { font-size: 13px; font-weight: 700; }
 #ipipd-manager nav a small { overflow: hidden; color: #8290a3; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 
-#ipipd-manager .ipipd-top-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
-  gap: 16px;
-  margin-top: 16px;
-}
-
 #ipipd-manager .ipipd-card {
   min-width: 0;
   border: 1px solid rgba(224, 230, 239, .95);
@@ -186,6 +179,9 @@
   background: rgba(255,255,255,.96);
   box-shadow: 0 8px 26px rgba(30, 51, 82, .055);
 }
+
+#ipipd-manager > .ipipd-guide-card,
+#ipipd-manager > #ipipd-updater { margin-top: 16px; }
 
 #ipipd-manager #ipipd-updater,
 #ipipd-manager .ipipd-guide-card { padding: 20px; }
@@ -258,6 +254,84 @@
 #ipipd-manager .ipipd-token-actions,
 #ipipd-manager .ipipd-button-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
+#ipipd-manager .ipipd-manual-update {
+  margin-top: 18px;
+  padding-top: 17px;
+  border-top: 1px solid #e5eaf1;
+}
+
+#ipipd-manager .ipipd-manual-update-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+#ipipd-manager .ipipd-manual-update h3 {
+  margin: 0;
+  color: #182230;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#ipipd-manager .ipipd-manual-update > p {
+  color: #66758a;
+  font-size: 12px;
+}
+
+#ipipd-manager .ipipd-manual-update code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #eef2f7;
+  color: #344054;
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+#ipipd-manager .ipipd-manual-update-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+#ipipd-manager #ipipd-update-package {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+#ipipd-manager .ipipd-file-picker {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 11px;
+  border: 1px solid #cfd8e5;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #344054;
+  cursor: pointer;
+}
+
+#ipipd-manager .ipipd-file-picker:hover {
+  border-color: #aebdd0;
+  background: #fff;
+}
+
+#ipipd-manager .ipipd-file-picker span { flex: none; font-size: 12px; font-weight: 650; }
+#ipipd-manager .ipipd-file-picker small { overflow: hidden; color: #7b889b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+#ipipd-manager .ipipd-manual-update-status { margin-top: 8px; font-size: 11px; overflow-wrap: anywhere; }
+#ipipd-manager .ipipd-manual-update-status.is-ready { color: #138a62; }
+#ipipd-manager .ipipd-manual-update-status.is-error { color: #b42318; }
+
 #ipipd-manager button {
   min-height: 36px;
   padding: 7px 13px;
@@ -282,18 +356,21 @@
 
 #ipipd-manager .ipipd-steps {
   display: grid;
-  gap: 9px;
-  margin: 4px 0 0;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 10px;
+  margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }
 
 #ipipd-manager .ipipd-steps li {
   display: flex;
+  min-width: 0;
   align-items: flex-start;
   gap: 11px;
-  padding: 9px 10px;
-  border-radius: 9px;
+  padding: 12px;
+  border: 1px solid #e7edf5;
+  border-radius: 10px;
   background: #f8fafc;
 }
 
@@ -361,7 +438,7 @@
 }
 
 @media (max-width: 900px) {
-  #ipipd-manager .ipipd-top-grid { grid-template-columns: 1fr; }
+  #ipipd-manager .ipipd-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #ipipd-manager .ipipd-card-lead { min-height: 0; }
 }
 
@@ -371,7 +448,9 @@
   #ipipd-manager .ipipd-hero-main { flex-direction: column; gap: 10px; }
   #ipipd-manager .ipipd-hero-state { margin-top: 0; }
   #ipipd-manager nav { grid-template-columns: 1fr; }
+  #ipipd-manager .ipipd-steps { grid-template-columns: 1fr; }
   #ipipd-manager #ipipd-updater,
   #ipipd-manager .ipipd-guide-card { padding: 16px; }
   #ipipd-manager .ipipd-sync-note { padding: 12px; }
+  #ipipd-manager .ipipd-manual-update-controls { grid-template-columns: 1fr; }
 }

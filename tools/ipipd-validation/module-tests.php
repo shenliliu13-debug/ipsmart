@@ -317,6 +317,11 @@ function run($test)
         eq(\server\ipipd\logic\ClientMenu::eligible(array_merge($m,['module'=>'mf_cloud,ipipd'])),true);
         eq(\server\ipipd\logic\ClientMenu::withListFields('product_name,status'),'product_name,status,ip,due_time');
         eq(\server\ipipd\logic\ClientMenu::withListFields('ip,due_time'),'ip,due_time');
+        $native=['type'=>'home','menu_type'=>'module','module'=>'mf_dcim','res_module'=>'[]','is_cross_module'=>0];
+        eq(\server\ipipd\logic\ClientMenu::productMenu($native),true);
+        eq(\server\ipipd\logic\ClientMenu::eligible($native),false);
+        eq(\server\ipipd\logic\ClientMenu::productMenu(['type'=>'home','menu_type'=>'system','module'=>'','res_module'=>'[]']),false);
+        eq(\server\ipipd\logic\ClientMenu::productMenu(['type'=>'home','menu_type'=>'module','module'=>'','res_module'=>'["mf_cloud"]']),true);
     });
     $test('M33: normal customer product details are available without a second deployment gate',function () {
         $area=(new \server\ipipd\Ipipd())->clientArea(['host'=>['id'=>19,'order_id'=>19,'status'=>'Pending']]);

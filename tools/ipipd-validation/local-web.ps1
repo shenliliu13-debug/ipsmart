@@ -7,7 +7,7 @@ $mysqlExe="$mysqlBase/bin/mysqld.exe"
 # IDCsmart 10.7.1 native customer queries use non-aggregated GROUP BY columns.
 # Dedicated fixture only: preserve all observed 5.7 strict modes except ONLY_FULL_GROUP_BY.
 $fixtureSqlMode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION'
-$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_CREDENTIAL_RESET_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
+$envNames=@('IPIPD_RENEWAL_ENABLED','IPIPD_RENEWAL_WRITES_ENABLED','IPIPD_RECOVERY_ENABLED','IPIPD_FULFILLMENT_ENABLED','IPIPD_DELIVERY_READ_ENABLED','IPIPD_PURCHASE_WRITES_ENABLED','IPIPD_NOTIFICATIONS_ENABLED','IPIPD_CREDENTIAL_KEY','IPIPD_TEST_INSTALLED_WEB','IPIPD_TEST_CART_PHASE','IPIPD_HTTP_PROXY','MYSQL_PWD')
 $saved=@{}
 function Find-FixtureProcess($exe,$marker) {
     @(Get-CimInstance Win32_Process | Where-Object {
@@ -85,7 +85,6 @@ try {
             try { $proxyTest.Connect('127.0.0.1',7890); $env:IPIPD_HTTP_PROXY='http://127.0.0.1:7890' } catch { }
             finally { $proxyTest.Dispose() }
             if($Action -in @('Recovery','Renewal')) { $env:IPIPD_RECOVERY_ENABLED='1' }
-            if($Action -eq 'Reset') { $env:IPIPD_CREDENTIAL_RESET_ENABLED='1' }
             # Renewal is read/quote only: NEVER set IPIPD_RENEWAL_WRITES_ENABLED here.
             if($Action -eq 'Renewal') { $env:IPIPD_RENEWAL_ENABLED='1' }
             # Line/cart acceptance exposes quotes and native cart writes. Paid

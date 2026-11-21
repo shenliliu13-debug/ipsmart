@@ -8,7 +8,7 @@ const base = path.resolve(__dirname, '../../public/plugins/server/ipipd/template
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; }
 function page(type, api) {
   const nodes = {}, events = {}, timers = new Map(), clipboard = []; let nextTimer = 0;
-  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','created','user','password','secret','copy-status','copy-all','refresh','reset','reset-confirm','reset-random','reset-custom','reset-username','reset-password','reset-username-error','reset-password-error','reset-error','reset-confirm-submit','reset-cancel'] : ['','options','options-status','region','isp-type','line','cidr','price','add'];
+  const ids = type === 'delivery' ? ['','product','notice','status','ip','port','created','expiry','user','password','secret','copy-status','copy-all','refresh','reset','reset-confirm','reset-random','reset-custom','reset-username','reset-password','reset-username-error','reset-password-error','reset-error','reset-confirm-submit','reset-cancel'] : ['','options','options-status','region','isp-type','line','cidr','price','add'];
   for (const suffix of ids) {
     const id = 'ipipd-' + type + (suffix ? '-' + suffix : '');
     nodes[id] = {dataset:{hostId:'9',productId:'5'}, value:suffix === 'days' ? '30' : '', textContent:'', checked:suffix === 'reset-random', hidden:['secret','reset-confirm','reset-custom','reset-error'].includes(suffix), disabled:['add','reset','copy-all'].includes(suffix), listeners:{}, className:'', setAttribute(name,value){this[name]=value;},
@@ -47,7 +47,7 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     await flush(); await flush(); assert.equal(calls.length,2); assert.equal(calls[1][0],'POST'); assert.match(calls[1][1],/\/credentials$/);
     assert.equal(p.get('user').value,'<img onerror=alert(1)>'); assert.equal(p.get('secret').hidden,false);
     assert.equal(p.timers.size,0); assert.equal(p.get('password').value,'fixture-pass'); assert.equal(p.get('secret').hidden,false);
-    assert.notEqual(p.get('created').textContent,'—');
+    assert.notEqual(p.get('created').textContent,'—'); assert.notEqual(p.get('expiry').textContent,'—');
   });
   await test('U02: direct credentials and compact action labels are shipped',async () => {
     const p=page('delivery',{get:async () => reply(delivered),post:async () => reply({...delivered,credentials:{username:'fixture-user',password:'fixture-secret'}})}); await flush(); await flush();
@@ -69,9 +69,8 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     assert.match(css,/#ipipd-delivery \.ipipd-delivery-connection \{[^}]*display: flex;[^}]*flex-direction: column;/s);
     assert.match(css,/#ipipd-delivery \.ipipd-delivery-connection-field \{[^}]*display: grid;[^}]*grid-template-columns: 118px minmax\(0, 1fr\);/s);
     assert.match(css,/#ipipd-delivery \.ipipd-delivery-connection-field \{[^}]*min-height: 48px;[^}]*padding: 9px 15px;/s);
-    assert.match(css,/#ipipd-delivery #ipipd-delivery-created \{[^}]*white-space: nowrap;/s);
-    assert.doesNotMatch(html,/id="ipipd-delivery-expiry"|>到期时间</);
-    const order=['IP 地址','端口','账号','密码','订购时间'].map(label => html.indexOf('>'+label+'<'));
+    assert.match(css,/#ipipd-delivery #ipipd-delivery-created,[\s\S]*#ipipd-delivery #ipipd-delivery-expiry \{[^}]*white-space: nowrap;/s);
+    const order=['IP 地址','端口','账号','密码','订购时间','到期时间'].map(label => html.indexOf('>'+label+'<'));
     assert.equal(order.every(index => index >= 0),true);
     assert.deepEqual(order,[...order].sort((a,b) => a-b));
   });
@@ -233,6 +232,7 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS '+name);
     assert.equal(p.get('ip').textContent,'192.0.2.10');
     assert.equal(p.get('port').textContent,'1080');
     assert.notEqual(p.get('created').textContent,'—');
+    assert.notEqual(p.get('expiry').textContent,'—');
   });
   await test('U09C: uncertain reset hides only credentials and re-read reconciles without a second write',async () => {
     const calls=[]; let pending=false;

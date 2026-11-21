@@ -1,12 +1,10 @@
-<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261116-full-width" />
+<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261121-stacked-layout" />
 <div id="content">
   <div id="ipipd-manager">
     <header class="ipipd-manager-header">
       <div class="ipipd-hero-main">
         <div class="ipipd-hero-copy">
-          <span class="ipipd-eyebrow">IPIPD 资源控制台</span>
           <h1>IPIPD 上游管理 <span id="ipipd-module-version" class="ipipd-version-badge" title="当前已安装模块版本">版本读取中…</span></h1>
-          <p class="ipipd-hero-description">统一配置上游接口、同步有库存地区、导入商品并维护已售资源。</p>
         </div>
         <div class="ipipd-hero-state" aria-label="模块状态">
           <span class="ipipd-state-dot" aria-hidden="true"></span>
@@ -20,59 +18,69 @@
       </nav>
     </header>
 
-    <div class="ipipd-top-grid">
-      <section id="ipipd-updater" class="ipipd-card ipipd-update-card">
-        <div class="ipipd-card-heading">
-          <div>
-            <span class="ipipd-card-kicker">系统维护</span>
-            <h2>模块升级</h2>
-          </div>
-          <span class="ipipd-card-tag">安全更新</span>
+    <section class="ipipd-card ipipd-guide-card" aria-label="快速开始">
+      <div class="ipipd-card-heading">
+        <div>
+          <span class="ipipd-card-kicker">快速开始</span>
         </div>
-        <p id="ipipd-update-status" class="ipipd-card-lead">点击检查 GitHub 私有仓库是否有新版本。</p>
-        <div class="ipipd-token-summary">
-          <span id="ipipd-token-status">正在读取 GitHub 配置…</span>
-          <button id="ipipd-token-toggle" class="ipipd-button ipipd-button-text" type="button">配置key</button>
-        </div>
-        <div id="ipipd-token-editor" class="ipipd-token-editor" hidden>
-          <label for="ipipd-github-token">GitHub 私有仓库只读 Token</label>
-          <input id="ipipd-github-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="github_pat_… 或 ghp_…" />
-          <p>请使用仅授权目标私有仓库、Contents 权限为 Read-only 的 Token。保存后仅在服务器端加密存放，不会显示完整内容。</p>
-          <div class="ipipd-token-actions">
-            <button id="ipipd-token-save" type="button">加密保存</button>
-            <button id="ipipd-token-cancel" type="button">取消</button>
-            <button id="ipipd-token-clear" type="button" hidden>清除已保存 Token</button>
-          </div>
-        </div>
-        <div class="ipipd-button-row">
-          <button id="ipipd-update-check" class="ipipd-button ipipd-button-primary" type="button">检查更新</button>
-          <button id="ipipd-update-apply" class="ipipd-button" type="button" disabled>升级模块</button>
-        </div>
-      </section>
-
-      <section class="ipipd-card ipipd-guide-card" aria-labelledby="ipipd-guide-title">
-        <div class="ipipd-card-heading">
-          <div>
-            <span class="ipipd-card-kicker">快速开始</span>
-            <h2 id="ipipd-guide-title">四步完成资源上架</h2>
-          </div>
-        </div>
-        <ol class="ipipd-steps">
-          <li><span>01</span><div><strong>配置接口</strong><small>模块选择 IPIPD，用户名为 AppId，密码为 AppSecret。</small></div></li>
-          <li><span>02</span><div><strong>选择地区</strong><small>切换接口后自动读取有库存的国家和城市。</small></div></li>
-          <li><span>03</span><div><strong>预览并导入</strong><small>设置利润比例或销售价，确认后直接上架商品。</small></div></li>
-          <li><span>04</span><div><strong>核对售价</strong><small>在 IDCsmart 原生商品设置中调整最终售价。</small></div></li>
-        </ol>
-        <p class="ipipd-guide-note">无需预先创建商品。导入过程不会向上游采购或预留库存。</p>
-      </section>
-    </div>
+      </div>
+      <ol class="ipipd-steps">
+        <li><span>01</span><div><strong>配置接口</strong><small>模块选择 IPIPD，用户名为 AppId，密码为 AppSecret。</small></div></li>
+        <li><span>02</span><div><strong>选择地区</strong><small>切换接口后自动读取有库存的国家和城市。</small></div></li>
+        <li><span>03</span><div><strong>预览并导入</strong><small>设置利润比例或销售价，确认后直接上架商品。</small></div></li>
+        <li><span>04</span><div><strong>核对售价</strong><small>在 IDCsmart 原生商品设置中调整最终售价。</small></div></li>
+      </ol>
+    </section>
 
     <div class="ipipd-sync-note">
       <span class="ipipd-sync-icon" aria-hidden="true">i</span>
       <p><strong>开通结果同步</strong>：请前往客户的产品详情 → 产品操作 → 点击“拉取”。该操作只查询已有上游订单，不会重新采购。</p>
     </div>
-    {include file="../public/plugins/server/ipipd/template/admin/expiry.html" /}
     {include file="../public/plugins/server/ipipd/template/admin/catalog.html" /}
+    {include file="../public/plugins/server/ipipd/template/admin/expiry.html" /}
+
+    <section id="ipipd-updater" class="ipipd-card ipipd-update-card" aria-labelledby="ipipd-update-title">
+      <div class="ipipd-card-heading">
+        <div>
+          <h2 id="ipipd-update-title">模块升级</h2>
+        </div>
+      </div>
+      <p id="ipipd-update-status" class="ipipd-card-lead">点击检查 GitHub 私有仓库是否有新版本。</p>
+      <div class="ipipd-token-summary">
+        <span id="ipipd-token-status">正在读取 GitHub 配置…</span>
+        <button id="ipipd-token-toggle" class="ipipd-button ipipd-button-text" type="button">配置key</button>
+      </div>
+      <div id="ipipd-token-editor" class="ipipd-token-editor" hidden>
+        <label for="ipipd-github-token">GitHub 私有仓库只读 Token</label>
+        <input id="ipipd-github-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="github_pat_… 或 ghp_…" />
+        <p>请使用仅授权目标私有仓库、Contents 权限为 Read-only 的 Token。保存后仅在服务器端加密存放，不会显示完整内容。</p>
+        <div class="ipipd-token-actions">
+          <button id="ipipd-token-save" type="button">加密保存</button>
+          <button id="ipipd-token-cancel" type="button">取消</button>
+          <button id="ipipd-token-clear" type="button" hidden>清除已保存 Token</button>
+        </div>
+      </div>
+      <div class="ipipd-button-row">
+        <button id="ipipd-update-check" class="ipipd-button ipipd-button-primary" type="button">检查更新</button>
+        <button id="ipipd-update-apply" class="ipipd-button" type="button" disabled>升级模块</button>
+      </div>
+      <div class="ipipd-manual-update">
+        <div class="ipipd-manual-update-heading">
+          <div>
+            <h3>手动安装与更新</h3>
+          </div>
+        </div>
+        <div class="ipipd-manual-update-controls">
+          <label class="ipipd-file-picker" for="ipipd-update-package">
+            <span>选择安装包</span>
+            <small id="ipipd-update-filename">尚未选择文件</small>
+          </label>
+          <input id="ipipd-update-package" type="file" accept=".zip,application/zip,application/x-zip-compressed" />
+          <button id="ipipd-update-upload" class="ipipd-button ipipd-button-primary" type="button" disabled>上传并安装</button>
+        </div>
+        <p id="ipipd-update-upload-status" class="ipipd-manual-update-status" role="status">仅超级管理员可操作，安装包最大 50 MB。</p>
+      </div>
+    </section>
   </div>
 </div>
 <script>
@@ -80,6 +88,7 @@
   var status=document.getElementById('ipipd-update-status'), check=document.getElementById('ipipd-update-check'), apply=document.getElementById('ipipd-update-apply'), versionBadge=document.getElementById('ipipd-module-version'), pending=null;
   var tokenStatus=document.getElementById('ipipd-token-status'), tokenToggle=document.getElementById('ipipd-token-toggle'), tokenEditor=document.getElementById('ipipd-token-editor');
   var tokenInput=document.getElementById('ipipd-github-token'), tokenSave=document.getElementById('ipipd-token-save'), tokenCancel=document.getElementById('ipipd-token-cancel'), tokenClear=document.getElementById('ipipd-token-clear');
+  var packageInput=document.getElementById('ipipd-update-package'), packageName=document.getElementById('ipipd-update-filename'), packageButton=document.getElementById('ipipd-update-upload'), packageStatus=document.getElementById('ipipd-update-upload-status');
   function call(method,path,data){
     var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
     var jwt=window.localStorage ? window.localStorage.getItem('backJwt') : '';
@@ -98,6 +107,11 @@
     tokenToggle.textContent=data.configured?'更新key':'配置key';
     tokenClear.hidden=source!=='admin';
   }
+  function setVersion(version){
+    versionBadge.textContent='v'+version;
+    versionBadge.setAttribute('data-version',version);
+    versionBadge.classList.remove('is-error');
+  }
   function loadTokenStatus(){
     call('GET','update/token').then(function(r){if(r.status!==200)throw new Error(r.msg||'GitHub 配置读取失败');renderTokenStatus(r.data);}).catch(function(e){tokenStatus.textContent=e.message||'GitHub 配置读取失败';tokenStatus.classList.add('is-error');});
   }
@@ -115,8 +129,7 @@
   });
   call('GET','version').then(function(r){
     if(r.status!==200||!r.data||!r.data.version)throw new Error(r.msg||'版本读取失败');
-    versionBadge.textContent='v'+r.data.version;
-    versionBadge.setAttribute('data-version',r.data.version);
+    setVersion(r.data.version);
   }).catch(function(){
     versionBadge.textContent='版本未知';
     versionBadge.classList.add('is-error');
@@ -124,5 +137,35 @@
   loadTokenStatus();
   check.addEventListener('click',function(){check.disabled=true;status.textContent='正在检查 GitHub Release…';call('GET','update/check').then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;});});
   apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录；成功后仅保留最近 3 份备份。确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。已保留最近 3 份备份，请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
+  packageInput.addEventListener('change',function(){
+    var file=packageInput.files&&packageInput.files[0];
+    packageName.textContent=file?file.name:'尚未选择文件';
+    packageStatus.classList.remove('is-error','is-ready');
+    packageStatus.textContent=file?'确认后将备份当前模块并安装该 ZIP。':'仅超级管理员可操作，安装包最大 50 MB。';
+    packageButton.disabled=!file;
+  });
+  packageButton.addEventListener('click',function(){
+    var file=packageInput.files&&packageInput.files[0];
+    if(!file)return;
+    if(!/\.zip$/i.test(file.name)){packageStatus.textContent='请选择 .zip 安装包。';packageStatus.classList.add('is-error');return;}
+    if(file.size>52428800){packageStatus.textContent='安装包不能超过 50 MB。';packageStatus.classList.add('is-error');return;}
+    if(!window.confirm('安装前会备份当前两个模块目录。若包内版本与当前相同，将执行修复重装。确认继续？'))return;
+    var body=new FormData();body.append('package',file);
+    var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
+    var jwt=window.localStorage?window.localStorage.getItem('backJwt'):'';
+    if(jwt)headers.Authorization='Bearer '+jwt;
+    packageButton.disabled=true;packageStatus.classList.remove('is-error','is-ready');packageStatus.textContent='正在上传、校验、备份并安装…';
+    fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/update/upload',{method:'POST',headers:headers,credentials:'same-origin',body:body})
+      .then(function(r){return r.json().catch(function(){return {status:r.status,msg:'后台响应无效（HTTP '+r.status+'）'};});})
+      .then(function(r){
+        if(r.status!==200)throw new Error(r.msg||'安装失败');
+        setVersion(r.data.version);
+        packageStatus.textContent='安装完成：v'+r.data.version+(r.data.same_version?'（同版本修复）':'')+'。已保留最近 3 份备份。';
+        packageStatus.classList.add('is-ready');
+        status.textContent='手动安装完成：v'+r.data.version+'，请刷新后台页面。';
+        packageButton.disabled=false;
+      })
+      .catch(function(e){packageStatus.textContent=e.message||'安装失败，当前版本未切换。';packageStatus.classList.add('is-error');packageButton.disabled=false;});
+  });
 })();
 </script>

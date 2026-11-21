@@ -9,10 +9,14 @@ namespace server\ipipd\logic;
 class UpdateService
 {
     const DEFAULT_REPO='shenliliu13-debug/ipsmart';
-    const MAX_PACKAGE=20971520;
+    const MAX_PACKAGE=52428800;
+    const MAX_EXTRACTED=268435456;
+    const MAX_ENTRIES=10000;
     const LOCK_NAME='ipipd-update.lock';
     const BACKUP_KEEP=3;
     const TEMP_MAX_AGE=604800;
+    const MODULE_PATHS=['public/plugins/server/ipipd','public/plugins/addon/ipipd_manager'];
+    const PACKAGE_PREFIXES=['public/plugins/server/ipipd/','public/plugins/addon/ipipd_manager/'];
 
     public static function currentVersion()
     {
@@ -92,46 +96,221 @@ class UpdateService
     public static function apply()
     {
         $info=self::check(); if (!$info['upgrade']) throw new \DomainException('当前已是最新版本');
-        $root=defined('IDCSMART_ROOT')?IDCSMART_ROOT:dirname(__DIR__,5) . DIRECTORY_SEPARATOR;
-        $runtime=$root.'runtime'.DIRECTORY_SEPARATOR.'ipipd-update'.DIRECTORY_SEPARATOR;
-        if (!is_dir($runtime) && !mkdir($runtime,0750,true)) throw new \DomainException('无法创建更新暂存目录');
-        $lock=fopen($runtime.self::LOCK_NAME,'c'); if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new \DomainException('已有升级任务正在执行');
-        $zip=$runtime.'package-'.$info['version'].'.zip'; $stage=$runtime.'stage-'.$info['version'].'-'.bin2hex(random_bytes(4)); $backup=$runtime.'backup-'.date('YmdHis');
+        $root=self::root(); $runtime=self::runtime($root);
+        $lock=self::lock($runtime);
+        $zip=$runtime.'package-'.$info['version'].'.zip';
         try {
             self::cleanupTemporary($runtime,self::TEMP_MAX_AGE);
             $body=self::request($info['asset_url'],'application/octet-stream');
             if (strlen($body)>self::MAX_PACKAGE || hash('sha256',$body)!==$info['digest']) throw new \DomainException('更新包 SHA256 校验失败');
             if (file_put_contents($zip,$body,LOCK_EX)===false) throw new \DomainException('更新包保存失败');
-            $za=new \ZipArchive(); if ($za->open($zip)!==true) throw new \DomainException('更新包不是有效 ZIP');
+            $package=self::inspectPackage($zip);
+            if ($package['version']!==$info['version']) throw new \DomainException('升级包版本与 Release 版本不一致');
+            return self::installPackageLocked($zip,$package,$root,$runtime);
+        } finally {
+            @unlink($zip);
+            self::unlock($lock);
+        }
+    }
+    public static function installUploadedPackage($zipPath,$originalName='')
+    {
+        $name=basename(str_replace('\\','/',(string)$originalName));
+        if (!preg_match('/\.zip$/iD',$name)) throw new \DomainException('请选择 .zip 安装包');
+        if (!is_string($zipPath) || !is_file($zipPath)) throw new \DomainException('未接收到安装包');
+        $size=@filesize($zipPath);
+        if ($size===false || $size<1) throw new \DomainException('安装包为空');
+        if ($size>self::MAX_PACKAGE) throw new \DomainException('安装包不能超过 50 MB');
+        $root=self::root(); $runtime=self::runtime($root); $lock=self::lock($runtime);
+        try {
+            self::cleanupTemporary($runtime,self::TEMP_MAX_AGE);
+            $package=self::inspectPackage($zipPath);
+            return self::installPackageLocked($zipPath,$package,$root,$runtime);
+        } finally {
+            self::unlock($lock);
+        }
+    }
+    private static function root()
+    {
+        return defined('IDCSMART_ROOT')?IDCSMART_ROOT:dirname(__DIR__,5) . DIRECTORY_SEPARATOR;
+    }
+    private static function runtime($root)
+    {
+        $runtime=$root.'runtime'.DIRECTORY_SEPARATOR.'ipipd-update'.DIRECTORY_SEPARATOR;
+        if (!is_dir($runtime) && !mkdir($runtime,0750,true)) throw new \DomainException('无法创建更新暂存目录');
+        return $runtime;
+    }
+    private static function lock($runtime)
+    {
+        $lock=fopen($runtime.self::LOCK_NAME,'c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new \DomainException('已有升级任务正在执行，请稍后再试');
+        return $lock;
+    }
+    private static function unlock($lock)
+    {
+        if (is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+    }
+    private static function installPackageLocked($zipPath,$package,$root,$runtime)
+    {
+        $stage=$runtime.'stage-'.$package['version'].'-'.bin2hex(random_bytes(4));
+        $backup=$runtime.'backup-'.date('YmdHis');
+        $backupReady=false;
+        try {
             if (!mkdir($stage,0750,true)) throw new \DomainException('无法创建升级暂存目录');
-            $allowed=['public/plugins/server/ipipd/','public/plugins/addon/ipipd_manager/'];
-            for($i=0;$i<$za->numFiles;$i++){
-                $name=$za->getNameIndex($i); if (substr($name,-1)==='/') continue;
-                $ok=false; foreach($allowed as $prefix){if(strpos($name,$prefix)===0){$ok=true;break;}}
-                if (!$ok || strpos($name,'..')!==false || preg_match('#(^|/)(?:\.git|runtime|config)(?:/|$)#',$name)) throw new \DomainException('更新包包含非法文件');
-                $target=$stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$name); if (!is_dir(dirname($target)) && !mkdir(dirname($target),0750,true)) throw new \DomainException('无法准备升级目录');
-                $data=$za->getFromIndex($i); if ($data===false || file_put_contents($target,$data,LOCK_EX)===false) throw new \DomainException('更新包解压失败');
-            }
-            $za->close();
-            $paths=['public/plugins/server/ipipd','public/plugins/addon/ipipd_manager'];
+            self::extractPackage($zipPath,$stage);
+            self::validateStagedPackage($stage,$package['version']);
             if (!mkdir($backup,0750,true)) throw new \DomainException('无法创建升级备份');
-            foreach($paths as $relative){$from=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);$to=$backup.DIRECTORY_SEPARATOR.basename($relative);self::copyTree($from,$to);}
+            foreach(self::MODULE_PATHS as $relative){
+                $from=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);
+                $to=$backup.DIRECTORY_SEPARATOR.basename($relative);
+                if (!is_dir($from)) throw new \DomainException('当前模块目录不完整，请先重新安装模块');
+                self::copyTree($from,$to);
+            }
             $backupReady=true;
-            foreach($paths as $relative){$new=$stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$relative);$live=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);if(!is_dir($new)) throw new \DomainException('更新包缺少必要目录');self::copyTree($new,$live);}
+            foreach(self::MODULE_PATHS as $relative){
+                $new=$stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$relative);
+                $live=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);
+                if (!is_dir($new)) throw new \DomainException('安装包缺少必要目录');
+                if (is_dir($live)) self::removeTree($live);
+                self::copyTree($new,$live);
+            }
+            self::invalidateCaches($root);
             self::pruneBackups($runtime,self::BACKUP_KEEP);
-            return ['version'=>$info['version'],'backup'=>str_replace($root,'',$backup),'backup_retention'=>self::BACKUP_KEEP];
+            return [
+                'version'=>$package['version'],
+                'previous'=>$package['current'],
+                'same_version'=>$package['version']===$package['current'],
+                'backup'=>str_replace($root,'',$backup),
+                'backup_retention'=>self::BACKUP_KEEP
+            ];
         } catch (\Throwable $e) {
             if ($backupReady) {
-                foreach(['public/plugins/server/ipipd','public/plugins/addon/ipipd_manager'] as $relative) {
-                    $live=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative); $saved=$backup.DIRECTORY_SEPARATOR.basename($relative);
-                    if (is_dir($live)) self::removeTree($live); if (is_dir($saved)) self::copyTree($saved,$live);
+                foreach(self::MODULE_PATHS as $relative) {
+                    $live=$root.str_replace('/',DIRECTORY_SEPARATOR,$relative);
+                    $saved=$backup.DIRECTORY_SEPARATOR.basename($relative);
+                    if (is_dir($live)) self::removeTree($live);
+                    if (is_dir($saved)) self::copyTree($saved,$live);
                 }
+                self::invalidateCaches($root);
             }
             throw $e;
         } finally {
-            self::removeTree($stage); @unlink($zip);
-            if (is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+            self::removeTree($stage);
         }
+    }
+    private static function inspectPackage($zipPath)
+    {
+        $za=new \ZipArchive(); $flags=defined('ZipArchive::CHECKCONS')?\ZipArchive::CHECKCONS:0;
+        if ($za->open($zipPath,$flags)!==true) throw new \DomainException('安装包不是有效 ZIP');
+        $seen=[]; $total=0; $serverCode=null; $managerCode=null;
+        try {
+            if ($za->numFiles<1 || $za->numFiles>self::MAX_ENTRIES) throw new \DomainException('安装包文件数量异常');
+            for($i=0;$i<$za->numFiles;$i++){
+                $name=$za->getNameIndex($i);
+                self::assertPackagePath($name);
+                if (substr($name,-1)==='/') continue;
+                if (isset($seen[$name])) throw new \DomainException('安装包包含重复文件');
+                $seen[$name]=true;
+                self::assertRegularZipEntry($za,$i);
+                $stat=$za->statIndex($i);
+                if (!is_array($stat) || !isset($stat['size']) || $stat['size']<0) throw new \DomainException('安装包文件信息无效');
+                $total+=(int)$stat['size'];
+                if ($stat['size']>self::MAX_EXTRACTED || $total>self::MAX_EXTRACTED) throw new \DomainException('安装包解压后体积超过限制');
+                if ($name==='public/plugins/server/ipipd/Ipipd.php') $serverCode=$za->getFromIndex($i);
+                if ($name==='public/plugins/addon/ipipd_manager/IpipdManager.php') $managerCode=$za->getFromIndex($i);
+            }
+            foreach(['public/plugins/server/ipipd/Ipipd.php','public/plugins/server/ipipd/route.php',
+                'public/plugins/addon/ipipd_manager/IpipdManager.php','public/plugins/addon/ipipd_manager/template/admin/index.html'] as $required){
+                if (!isset($seen[$required])) throw new \DomainException('安装包结构不完整，缺少 '.$required);
+            }
+            $serverVersion=self::packageVersion($serverCode);
+            $managerVersion=self::packageVersion($managerCode);
+            if ($serverVersion!==$managerVersion) throw new \DomainException('两个模块目录的版本号不一致');
+            $current=self::currentVersion();
+            if (version_compare($serverVersion,$current,'<')) throw new \DomainException('安装包版本低于当前版本，不能降级');
+            return ['version'=>$serverVersion,'current'=>$current];
+        } finally {
+            $za->close();
+        }
+    }
+    private static function assertPackagePath($name)
+    {
+        if (!is_string($name) || $name==='' || strlen($name)>240 || strpos($name,'\\')!==false
+            || $name[0]==='/' || preg_match('/[\x00-\x1f\x7f]/',$name)) throw new \DomainException('安装包包含非法路径');
+        $aliases=false;
+        foreach(self::PACKAGE_PREFIXES as $prefix){if(strpos($name,$prefix)===0){$aliases=true;break;}}
+        if (!$aliases) throw new \DomainException('安装包只能包含两个模块目录');
+        $segments=explode('/',rtrim($name,'/'));
+        foreach($segments as $segment){
+            if ($segment==='' || $segment==='.' || $segment==='..' || $segment[0]==='.') throw new \DomainException('安装包包含非法路径');
+        }
+        if (preg_match('#(?:^|/)(?:\.git|runtime|__MACOSX)(?:/|$)#i',$name)) throw new \DomainException('安装包包含非法文件');
+    }
+    private static function assertRegularZipEntry($za,$index)
+    {
+        $opsys=0; $attributes=0;
+        if (!$za->getExternalAttributesIndex($index,$opsys,$attributes)) return;
+        $unix=defined('ZipArchive::OPSYS_UNIX')?\ZipArchive::OPSYS_UNIX:3;
+        $mode=($attributes>>16)&0170000;
+        if ($opsys===$unix && $mode===0120000) throw new \DomainException('安装包不能包含符号链接');
+    }
+    private static function packageVersion($code)
+    {
+        if (!is_string($code) || $code==='' || !preg_match('/[\'"]version[\'"]\s*=>\s*[\'"]([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?)[\'"]/',$code,$m)) {
+            throw new \DomainException('无法读取安装包版本');
+        }
+        return $m[1];
+    }
+    private static function extractPackage($zipPath,$stage)
+    {
+        $za=new \ZipArchive(); $flags=defined('ZipArchive::CHECKCONS')?\ZipArchive::CHECKCONS:0;
+        if ($za->open($zipPath,$flags)!==true) throw new \DomainException('安装包不是有效 ZIP');
+        try {
+            $root=realpath($stage);
+            if ($root===false) throw new \DomainException('无法准备安装目录');
+            for($i=0;$i<$za->numFiles;$i++){
+                $name=$za->getNameIndex($i); self::assertPackagePath($name);
+                if (substr($name,-1)==='/') continue;
+                self::assertRegularZipEntry($za,$i);
+                $target=$stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$name);
+                $parent=dirname($target);
+                if (!is_dir($parent) && !mkdir($parent,0750,true)) throw new \DomainException('无法准备安装目录');
+                $realParent=realpath($parent);
+                if ($realParent===false || strpos($realParent,$root.DIRECTORY_SEPARATOR)!==0) throw new \DomainException('安装包路径越界');
+                $data=$za->getFromIndex($i);
+                if ($data===false || file_put_contents($target,$data,LOCK_EX)===false) throw new \DomainException('安装包解压失败');
+            }
+        } finally {
+            $za->close();
+        }
+    }
+    private static function validateStagedPackage($stage,$expectedVersion)
+    {
+        foreach(self::MODULE_PATHS as $relative){
+            if (!is_dir($stage.DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$relative))) throw new \DomainException('安装包缺少必要目录');
+        }
+        $server=$stage.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR.'plugins'.DIRECTORY_SEPARATOR.'server'.DIRECTORY_SEPARATOR.'ipipd'.DIRECTORY_SEPARATOR.'Ipipd.php';
+        $manager=$stage.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR.'plugins'.DIRECTORY_SEPARATOR.'addon'.DIRECTORY_SEPARATOR.'ipipd_manager'.DIRECTORY_SEPARATOR.'IpipdManager.php';
+        if (self::packageVersion((string)@file_get_contents($server))!==$expectedVersion
+            || self::packageVersion((string)@file_get_contents($manager))!==$expectedVersion) throw new \DomainException('安装包版本校验失败');
+        $it=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($stage,\FilesystemIterator::SKIP_DOTS));
+        foreach($it as $item){
+            if ($item->isLink()) throw new \DomainException('安装包不能包含符号链接');
+            if (!$item->isFile() || strtolower($item->getExtension())!=='php') continue;
+            $code=file_get_contents($item->getPathname());
+            try { token_get_all($code,TOKEN_PARSE); }
+            catch (\Throwable $e) { throw new \DomainException('PHP 文件语法检查失败：'.$item->getFilename()); }
+        }
+    }
+    private static function invalidateCaches($root)
+    {
+        $temp=$root.'runtime'.DIRECTORY_SEPARATOR.'temp';
+        if (is_dir($temp)) {
+            $it=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($temp,\FilesystemIterator::SKIP_DOTS));
+            foreach($it as $item){
+                if ($item->isFile() && strtolower($item->getExtension())==='php') @unlink($item->getPathname());
+            }
+        }
+        if (function_exists('opcache_reset')) @opcache_reset();
     }
     private static function pruneBackups($runtime,$keep=self::BACKUP_KEEP)
     {

@@ -15,6 +15,10 @@
 
 后台页面的“检查更新”读取 `shenliliu13-debug/ipsmart` 最新 Release。Release 资产必须命名为 `ipipd-X.Y.Z.zip`。超级管理员可直接在升级卡片中保存具有目标仓库 `Contents: Read-only` 权限的 GitHub Token；Token 使用站点唯一标识派生的密钥加密后写入 `runtime/ipipd-update/github-token.v1`，页面和接口只返回脱敏尾号。仍兼容 `IPIPD_UPDATE_GITHUB_REPO` 和 `IPIPD_UPDATE_GITHUB_TOKEN` PHP-FPM 环境变量。升级前会备份两个 IPIPD 插件目录，校验 GitHub 返回的 SHA256 后才覆盖。升级成功后仅保留最近 3 份 `backup-*` 完整备份；当前升级的临时目录和 ZIP 无论成功失败都会清理，超过 7 天的历史失败临时文件会在下一次升级时自动清理。失败时先回滚，再清理本次临时文件，不裁剪历史备份。
 
+## 手动安装与更新
+
+“模块升级”卡片下方新增 ZIP 上传。直接从 Release 页面下载 `ipipd-X.Y.Z.zip`，在后台选择后点击“上传并安装”即可，不需要进入宝塔解压覆盖。安装包最大 50 MB，只接受两个插件目录；服务端会检查两个模块版本一致、禁止降级、拒绝路径穿越和符号链接，并在暂存目录内检查 PHP 语法。同版本 ZIP 可用于修复重装。安装前自动备份两个模块目录，失败会回滚；成功后只保留最近 3 份备份，不修改 IDCsmart 核心和业务数据。
+
 ## 使用
 
 1. 点击“新增 / 编辑接口（原生）”，在 IDCsmart 接口管理里选择 IPIPD 模块。API 地址填写对应环境的官方地址，用户名为 AppId，密码为 AppSecret；密钥沿用原生加密存储，不填在目录页面。

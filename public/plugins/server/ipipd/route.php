@@ -23,6 +23,7 @@ Route::group(DIR_ADMIN.'/v1/ipipd',function () {
     Route::post('update/token/clear','\\server\\ipipd\\controller\\admin\\UpdateController@clearToken');
     Route::get('update/check','\\server\\ipipd\\controller\\admin\\UpdateController@check');
     Route::post('update/apply','\\server\\ipipd\\controller\\admin\\UpdateController@apply');
+    Route::post('update/upload','\\server\\ipipd\\controller\\admin\\UpdateController@upload');
 })->middleware(\app\http\middleware\CheckAdmin::class);
 
 // Anonymous, same-origin, read-only line/CIDR catalogue for published products.

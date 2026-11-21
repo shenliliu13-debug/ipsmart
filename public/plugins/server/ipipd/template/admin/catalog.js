@@ -13,11 +13,6 @@
   const state = { token: '', serverId: '', currency: 'CNY', rows: [] };
   let directory = null, directoryServer = '', directoryRequest = 0, stopped = false, previewRequest = 0, operation = 0;
   let directoryCities = [], inventoryLocations = { countries: [], cities: [] }, resultScope = '';
-  let mappedProducts = [];
-  const showExistingProducts = () => {
-    element('existing-products').replaceChildren();
-    for (const p of mappedProducts.filter(p => String(p.server_id) === element('server').value)) option(element('existing-products'), p.product_id, '#' + p.product_id + ' ' + p.name);
-  };
   const message = text => { element('message').textContent = text; };
   const errorMessage = error => {
     // IDCsmart's Axios wrapper rejects with the complete response object, so
@@ -300,7 +295,7 @@
   element('country').addEventListener('input', () => { cities(); invalidate(); message('已选择国家，请点击查询并预览资源；尚未请求详细库存。'); });
   element('city').addEventListener('input', () => { invalidate(); message('已选择城市，请点击查询并预览资源；尚未请求详细库存。'); });
   const handleServerChange = () => {
-    showExistingProducts(); directory = null; directoryServer = ''; directoryRequest++;
+    directory = null; directoryServer = ''; directoryRequest++;
     invalidate(true); operation++;
     message(element('server').value ? '接口已切换，正在自动读取可用地区摘要…' : '请先选择上游接口');
     if (element('server').value) return run(() => loadDirectory(serverId()));
@@ -308,27 +303,11 @@
   };
   element('server').addEventListener('change', handleServerChange);
   for (const field of ['isp', 'tag']) element(field).addEventListener('input', () => {
-    directory = null; directoryServer = ''; directoryRequest++; invalidate(true);
+    // Filter changes invalidate the price preview, but keep the selected
+    // geography. loadDirectory will clear it only when the new filter no
+    // longer contains that country or city.
+    directory = null; directoryServer = ''; directoryRequest++; invalidate();
     if (element('server').value) return run(() => loadDirectory(serverId()));
-  });
-  element('create-menu').addEventListener('click', () => run(async () => {
-    const name = element('menu-name').value.trim();
-    if (!name) throw new Error('请填写新栏目名称');
-    if (!window.confirm('新增客户中心栏目“' + name + '”。原生空范围会显示 IPIPD 模块全部已购产品，仍按客户隔离；不开放销售。继续？')) return;
-    const data = await request('post', 'client_menu', { name });
-    if (!Array.from(element('menu').options).some(o => o.value === String(data.id))) option(element('menu'), data.id, data.name);
-    element('menu').value = String(data.id); message('已选择栏目。导入时会保存关联；已有商品可在下方多选后补关联。');
-  }));
-  element('assign-menu').addEventListener('click', () => run(async () => {
-    const product_ids = Array.from(element('existing-products').selectedOptions).map(o => Number(o.value));
-    if (!element('menu').value || !product_ids.length) throw new Error('请选择目标栏目和已有商品');
-    if (!window.confirm('只补充所选商品的客户中心栏目关联，不改价、不采购。确认？')) return;
-    await request('post', 'server/' + serverId() + '/client_menu', { client_menu_id: element('menu').value, product_ids });
-    message('栏目关联已保存。请使用已购买该商品的客户账号，从左侧栏目核验。');
-  }));
-  element('initialize').addEventListener('click', () => {
-    if (!window.confirm('仅创建缺失的 IPIPD 模块表，不删除已有数据。确定执行？')) return;
-    run(async () => { await request('post', 'initialize', {}); message('模块表初始化完成；可以查询资源。'); });
   });
   element('dictionaries').addEventListener('click', () => run(async () => { invalidate(true); await loadDirectory(serverId()); }));
   element('stop').addEventListener('click', () => { stopped = true; message('正在停止；等待当前只读请求结束。已显示的部分结果不能导入。'); });
@@ -420,7 +399,6 @@
   element('import').addEventListener('click', () => run(async () => {
     if (!state.token) throw new Error('请先查询预览');
     if (!element('group').value) throw new Error('请选择二级商品分组');
-    if (!element('menu').value) throw new Error('请选择客户中心展示栏目');
     const selectedRows = state.rows.filter(row => !row.tr.hidden && row.checkbox.checked);
     const selected = selectedRows.map(row => {
       if (row.preserve) return { key: row.key, preserve: true };
@@ -471,7 +449,8 @@
     }
     const previewTokens = Array.from(new Set(selectedRows.flatMap(row => row.tokens && row.tokens.length ? row.tokens : [row.token]).filter(Boolean)));
     const data = await request('post', 'server/' + state.serverId + '/import', {
-      preview_tokens: previewTokens, product_group_id: element('group').value, client_menu_id: element('menu').value, selected
+      preview_tokens: previewTokens, product_group_id: element('group').value,
+      client_menu_id: element('menu').value ? Number(element('menu').value) : 0, selected
     });
     message(data.items.map(item => '#' + item.product_id + '：' + (item.action === 'created_published'
       ? '已创建并上架商品，起售价 ' + item.currency + ' ' + item.price + ' / 30 天' +
@@ -487,7 +466,7 @@
       element('imported-products').appendChild(p);
     }
     invalidate();
-    const refreshed = await request('get', 'options'); mappedProducts = refreshed.mapped_products || []; showExistingProducts();
+    await request('get', 'options');
   }));
   run(async () => {
     invalidate(true);
@@ -496,9 +475,7 @@
     for (const server of data.servers) option(element('server'), server.id, server.name + ' — ' + server.url);
     for (const group of data.groups) option(element('group'), group.id, (group.parent_name ? group.parent_name + ' / ' : '') + group.name + ' (#' + group.id + ')');
     for (const menu of data.client_menus || []) option(element('menu'), menu.id, menu.name + ' (#' + menu.id + ')');
-    mappedProducts = data.mapped_products || [];
     if (data.servers.some(server => String(server.id) === root.dataset.serverId)) element('server').value = root.dataset.serverId;
-    showExistingProducts();
     message(data.servers.length ? '选择接口会自动读取有库存地区；选择国家或城市后，再点击预览。导入仍需手动确认。' : '请先在接口管理中新增并启用 IPIPD 接口。');
     if (element('server').value) await loadDirectory(serverId());
   });
