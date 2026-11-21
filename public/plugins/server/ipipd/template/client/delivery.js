@@ -86,7 +86,6 @@
     get('ip').textContent = '—';
     get('port').textContent = '—';
     get('created').textContent = '—';
-    get('expiry').textContent = '—';
     get('product').textContent = '';
     get('notice').textContent = '';
   }
@@ -137,7 +136,6 @@
       get('ip').textContent = data.ip ? String(data.ip) : '—';
       get('port').textContent = data.port ? String(data.port) : '—';
       get('created').textContent = formatTime(data.created_at);
-      get('expiry').textContent = formatTime(data.expires_at);
       available = data.credentials_available === true;
       reconcileRequired = data.credentials_reconcile_required === true;
       resetAvailable = available && !reconcileRequired && data.credentials_reset_available === true;
