@@ -8,7 +8,11 @@ class NativeSyncResult
 {
     public static function normalizeBaseInfo($value)
     {
-        return preg_replace('/^\s*IPIPD\s*上游实例\s*[：:]\s*/u','实例编号：',(string)$value);
+        $value=(string)$value;
+        if (!preg_match('/^\s*(?:IPIPD\s*上游实例|实例编号)\s*[：:]\s*([^；;\r\n]+)(?:\s*[；;]\s*到期时间\s*[：:].*)?\s*$/usD',$value,$match)) {
+            return $value;
+        }
+        return '实例编号：'.trim($match[1]);
     }
 
     /** Remove branding persisted by older versions without touching unrelated host data. */
@@ -34,7 +38,10 @@ class NativeSyncResult
             $productIds=Db::name('module_ipipd_product')->column('product_id');
             if (!$productIds) return 0;
             $rows=Db::name('host')->whereIn('product_id',$productIds)
-                ->where('base_info','like','IPIPD 上游实例：%')->field('id,base_info')->limit(500)->select();
+                ->where(function ($query) {
+                    $query->where('base_info','like','IPIPD 上游实例：%')
+                        ->whereOr('base_info','like','实例编号：%');
+                })->field('id,base_info')->limit(500)->select();
             $updated=0;
             foreach($rows as $row) {
                 $current=(string)($row['base_info']??'');
@@ -85,7 +92,7 @@ class NativeSyncResult
         ];
         return ['status'=>200,'msg'=>$messages[$hostStatus]??$messages['Active'],'data'=>[
             'dedicate_ip'=>(string)$d['ip'],'assign_ip'=>'','ip_num'=>1,
-            'base_info'=>'实例编号：'.(string)$d['proxy_id'].'；到期时间：'.date('Y-m-d H:i:s',(int)$d['expires_at']),
+            'base_info'=>'实例编号：'.(string)$d['proxy_id'],
         ]];
     }
 }

@@ -180,8 +180,10 @@ function run($test)
     });
     $test('M46: customer-facing fields never expose module or upstream branding',function () {
         $legacy='IPIPD 上游实例：proxy-123；到期时间：2027-01-01 00:00:00';
-        $clean='实例编号：proxy-123；到期时间：2027-01-01 00:00:00';
+        $v29='实例编号：proxy-123；到期时间：2027-01-01 00:00:00';
+        $clean='实例编号：proxy-123';
         eq(\server\ipipd\logic\NativeSyncResult::normalizeBaseInfo($legacy),$clean);
+        eq(\server\ipipd\logic\NativeSyncResult::normalizeBaseInfo($v29),$clean);
         eq(\server\ipipd\logic\NativeSyncResult::normalizeBaseInfo($clean),$clean);
         $result=\server\ipipd\logic\NativeSyncResult::format([
             'state'=>'delivered','delivery'=>['ip'=>'192.0.2.1','proxy_id'=>'proxy-123','expires_at'=>1798761600],
@@ -189,6 +191,7 @@ function run($test)
         eq($result['status'],200);
         eq(strpos($result['data']['base_info'],'IPIPD'),false);
         eq(strpos($result['data']['base_info'],'上游'),false);
+        eq(strpos($result['data']['base_info'],'到期时间'),false);
         eq(strpos($result['msg'],'IPIPD'),false);
         eq(strpos($result['msg'],'上游'),false);
     });

@@ -137,12 +137,16 @@ $test('S12 delivered pull maps documented upstream statuses and leaves unknown s
 $test('S13 legacy customer base_info branding is normalized without changing the instance identity',function()use($vault,$clock){
     list($svc,$g,$o,$h)=syncFixture($vault,$clock);
     $legacy='IPIPD 上游实例：proxy-123；到期时间：2027-01-19 11:50:33';
-    $clean='实例编号：proxy-123；到期时间：2027-01-19 11:50:33';
+    $v29='实例编号：proxy-123；到期时间：2027-01-19 11:50:33';
+    $clean='实例编号：proxy-123';
     Db::name('host')->where('id',$h)->update(['base_info'=>$legacy]);
     eqP(NativeSyncResult::scrubLegacyBaseInfo($h),true);
     eqP(Db::name('host')->where('id',$h)->value('base_info'),$clean);
     eqP(NativeSyncResult::scrubLegacyBaseInfo($h),false);
-    Db::name('host')->where('id',$h)->update(['base_info'=>$legacy]);
+    Db::name('host')->where('id',$h)->update(['base_info'=>$v29]);
+    eqP(NativeSyncResult::scrubLegacyBaseInfo($h),true);
+    eqP(Db::name('host')->where('id',$h)->value('base_info'),$clean);
+    Db::name('host')->where('id',$h)->update(['base_info'=>$v29]);
     eqP(NativeSyncResult::scrubAllLegacyBaseInfo()>=1,true);
     eqP(Db::name('host')->where('id',$h)->value('base_info'),$clean);
 });
