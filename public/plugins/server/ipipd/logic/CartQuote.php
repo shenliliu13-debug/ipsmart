@@ -84,7 +84,7 @@ class CartQuote
         // Deliberately omit discount: returning a zero-valued module discount
         // tells IDCsmart that client-level discounts were already calculated.
         return ['price'=>$price,'renew_price'=>$price,'base_price'=>$price,'base_renew_price'=>$price,
-            'billing_cycle'=>$pricing['cycle'],'duration'=>$days*86400,'description'=>'IPIPD 独立实例 / '.$pricing['cycle'],
+            'billing_cycle'=>$pricing['cycle'],'duration'=>$days*86400,'description'=>'独立实例 / '.$pricing['cycle'],
             'ontrial'=>false,'sub_host'=>[],'preview'=>[],
             'ipipd_variant_key'=>$variantKey,'ipipd_isp_type'=>$ispType,'ipipd_line_tag'=>$selected['tag'],
             'ipipd_line_id'=>$selected['line_id'],'ipipd_cidr'=>$selected['cidr']];

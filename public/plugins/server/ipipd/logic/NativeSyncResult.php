@@ -1,19 +1,64 @@
 <?php
 namespace server\ipipd\logic;
 
+use think\facade\Db;
+
 /** Only verified fields may reach the native HostModel sync persistence path. */
 class NativeSyncResult
 {
+    public static function normalizeBaseInfo($value)
+    {
+        return preg_replace('/^\s*IPIPD\s*上游实例\s*[：:]\s*/u','实例编号：',(string)$value);
+    }
+
+    /** Remove branding persisted by older versions without touching unrelated host data. */
+    public static function scrubLegacyBaseInfo($hostId)
+    {
+        $hostId=(int)$hostId;
+        if ($hostId<1) return false;
+        try {
+            $current=(string)Db::name('host')->where('id',$hostId)->value('base_info');
+            $normalized=self::normalizeBaseInfo($current);
+            if ($normalized===$current) return false;
+            return Db::name('host')->where('id',$hostId)->where('base_info',$current)
+                ->update(['base_info'=>$normalized])===1;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** Clean old values for this module's imported products before the client page loads. */
+    public static function scrubAllLegacyBaseInfo()
+    {
+        try {
+            $productIds=Db::name('module_ipipd_product')->column('product_id');
+            if (!$productIds) return 0;
+            $rows=Db::name('host')->whereIn('product_id',$productIds)
+                ->where('base_info','like','IPIPD 上游实例：%')->field('id,base_info')->limit(500)->select();
+            $updated=0;
+            foreach($rows as $row) {
+                $current=(string)($row['base_info']??'');
+                $normalized=self::normalizeBaseInfo($current);
+                if ($normalized===$current) continue;
+                $updated+=Db::name('host')->where('id',(int)$row['id'])->where('base_info',$current)
+                    ->update(['base_info'=>$normalized])===1 ? 1 : 0;
+            }
+            return $updated;
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
     public static function format(array $result)
     {
         $state=$result['state']??'';
         $messages=[
-            'not_submitted'=>'尚未向账户开通上游资源；请点击“开通”，或先在上游创建订单并把订单号填入产品标识后再点击“拉取”',
-            'processing'=>'上游仍在开通中，请稍后拉取；未重新采购',
-            'uncertain'=>'上游查询结果未确认，请稍后核实；未重新采购',
-            'manual_review'=>'上游结果不一致，需人工核实；未强制开通',
-            'failed_confirmed'=>'上游确认开通失败，未恢复交付',
-            'expiry_mismatch'=>'上下游到期时间不一致，请查看到期时间异常检测；未覆盖本地时间',
+            'not_submitted'=>'实例尚未开通；请点击“开通”，或先创建订单并把订单号填入产品标识后再点击“拉取”',
+            'processing'=>'实例仍在开通中，请稍后拉取；未重复提交',
+            'uncertain'=>'开通结果尚未确认，请稍后核实；未重复提交',
+            'manual_review'=>'开通结果需要人工核实；未强制开通',
+            'failed_confirmed'=>'开通未完成，未恢复交付',
+            'expiry_mismatch'=>'到期时间需要人工核实；未覆盖本地时间',
             'renewal_pending'=>'存在已付款但尚未完成的续费，请先核实续费；未覆盖本地时间',
         ];
         $d=$result['delivery']??null;
@@ -22,9 +67,9 @@ class NativeSyncResult
             if ($renewalState==='manual_review') {
                 $message='续费结果需要人工核实，未覆盖本地到期时间';
             } elseif (in_array($renewalState,['submitting','processing','uncertain'],true)) {
-                $message='续费已提交上游，正在确认到期时间；请稍后再次点击“拉取”';
+                $message='续费请求正在处理，正在确认到期时间；请稍后再次点击“拉取”';
             } else {
-                $message='续费账单已付款，正在提交上游；请稍后再次点击“拉取”';
+                $message='续费账单已付款，正在处理；请稍后再次点击“拉取”';
             }
             return ['status'=>400,'msg'=>$message];
         }
@@ -33,14 +78,14 @@ class NativeSyncResult
         // echo them into the native sync payload, which would bypass that fencing.
         $hostStatus=(string)($result['host_status']??'Active');
         $messages=[
-            'Pending'=>'IPIPD 拉取完成：上游实例仍在创建或待付款，本地状态已同步为开通中',
-            'Active'=>'IPIPD 拉取完成：上游账号、连接、状态及有效期已同步；保留自定义标识',
-            'Suspended'=>'IPIPD 拉取完成：上游实例已过期，本地状态已同步为已暂停',
-            'Failed'=>'IPIPD 拉取完成：上游实例已取消或失败，本地状态已同步为开通失败',
+            'Pending'=>'拉取完成：实例正在创建或待付款，本地状态已同步为开通中',
+            'Active'=>'拉取完成：账号、连接、状态及有效期已同步；保留自定义标识',
+            'Suspended'=>'拉取完成：实例已过期，本地状态已同步为已暂停',
+            'Failed'=>'拉取完成：实例已取消或失败，本地状态已同步为开通失败',
         ];
         return ['status'=>200,'msg'=>$messages[$hostStatus]??$messages['Active'],'data'=>[
             'dedicate_ip'=>(string)$d['ip'],'assign_ip'=>'','ip_num'=>1,
-            'base_info'=>'IPIPD 上游实例：'.(string)$d['proxy_id'].'；到期时间：'.date('Y-m-d H:i:s',(int)$d['expires_at']),
+            'base_info'=>'实例编号：'.(string)$d['proxy_id'].'；到期时间：'.date('Y-m-d H:i:s',(int)$d['expires_at']),
         ]];
     }
 }

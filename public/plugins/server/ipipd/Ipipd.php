@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.27']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.28']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -49,7 +49,9 @@ class Ipipd
     }
     public function adminArea($params=[])
     {
-        return \server\ipipd\logic\AdminOrderInfo::forHost((int)($params['host']['id'] ?? 0));
+        $hostId=(int)($params['host']['id'] ?? 0);
+        \server\ipipd\logic\NativeSyncResult::scrubLegacyBaseInfo($hostId);
+        return \server\ipipd\logic\AdminOrderInfo::forHost($hostId);
     }
     /** Render delivered connection details in IDCsmart's native module field area. */
     public function adminField($params=[])
@@ -72,13 +74,14 @@ class Ipipd
     }
     public function clientArea($params=[])
     {
+        \server\ipipd\logic\NativeSyncResult::scrubLegacyBaseInfo((int)($params['host']['id'] ?? 0));
         if (!\server\ipipd\logic\PurchaseRuntime::readEnabled()) {
             // Native clientArea already enforces host ownership. Display only local safe fields;
             // a disabled fulfilment gate must not hide the customer's purchased product identity.
             $escape=function ($value) { return htmlspecialchars((string)$value,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'); };
             $host=$params['host'] ?? []; $product=$params['product'] ?? [];
             $states=['Unpaid'=>'未付款','Pending'=>'开通中','Active'=>'已开通','Suspended'=>'已暂停','Failed'=>'开通失败'];
-            $html='<section style="padding:24px;background:#fff"><h2>IPIPD 产品信息</h2><dl>';
+            $html='<section style="padding:24px;background:#fff"><h2>实例信息</h2><dl>';
             foreach (['产品 ID'=>$host['id'] ?? '', '商品名称'=>$product['name'] ?? '', '产品标识'=>$host['name'] ?? '',
                 '本地订单 ID'=>$host['order_id'] ?? '', '状态'=>$states[$host['status'] ?? ''] ?? ($host['status'] ?? ''),
                 '订购周期'=>$host['billing_cycle_name'] ?? ''] as $label=>$value) {
@@ -88,14 +91,14 @@ class Ipipd
         }
         return ['template'=>'template/client/delivery.html','vars'=>['ipipd_host_id'=>(int)($params['host']['id'] ?? 0)]];
     }
-    private function blocked() { return ['status'=>400,'msg'=>'IPIPD 自动采购与交付尚未启用；本版本禁止下单及续费']; }
+    private function blocked() { return ['status'=>400,'msg'=>'自动交付尚未启用；本版本禁止下单及续费']; }
     public function cartCalculatePrice($params)
     {
         try { return ['status'=>200,'msg'=>'报价成功','data'=>(new \server\ipipd\logic\CartQuote())->calculate($params)]; }
         catch (\Throwable $e) {
             $message=preg_replace('/[\x00-\x1f\x7f]/',' ', (string)$e->getMessage());
             error_log('IPIPD quote rejected: '.substr($message,0,240));
-            return ['status'=>400,'msg'=>'IPIPD 商品未开放，或周期、数量、接口与计费配置不满足购买条件'];
+            return ['status'=>400,'msg'=>'商品暂不可购买，或不满足当前计费条件'];
         }
     }
     /**

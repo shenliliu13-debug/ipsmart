@@ -10,6 +10,7 @@ add_hook('before_task_create',function ($param) { PurchaseStateGuard::beforeTask
 add_hook('product_left_join_append',function ($param) { StockSync::refreshForProductList((array)($param['param'] ?? [])); });
 add_hook('clientarea_index',function () {
     try { ClientMenu::ensureFields(); } catch (\Throwable $e) { /* Never block the native client page. */ }
+    \server\ipipd\logic\NativeSyncResult::scrubAllLegacyBaseInfo();
 });
 
 add_hook('after_host_create',function ($param) {
