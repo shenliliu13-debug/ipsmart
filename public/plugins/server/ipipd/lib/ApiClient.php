@@ -181,20 +181,7 @@ class ApiClient
                     if (strlen($body)+strlen($chunk)>2097152) { return 0; }
                     $body .= $chunk; return strlen($chunk);
                 }];
-            // The local validation fixture may opt into the machine's outbound
-            // HTTP proxy. Production remains direct by default; no proxy is
-            // accepted from request data or stored in the server record.
-            $proxy = getenv('IPIPD_HTTP_PROXY');
-            if ($proxy !== false && $proxy !== '') {
-                $parts = parse_url($proxy);
-                if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http','https'], true) ||
-                    empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) ||
-                    (isset($parts['port']) && (!is_int($parts['port']) || $parts['port']<1 || $parts['port']>65535))) {
-                    throw new \DomainException('本地代理配置无效');
-                }
-                $options[CURLOPT_PROXY] = $proxy;
-                $options[CURLOPT_PROXYTYPE] = CURLPROXY_HTTP;
-            }
+            $options = array_replace($options, self::outboundProxyOptions());
             curl_setopt_array($handle, $options);
             if (curl_exec($handle) === false) {
                 if (curl_errno($handle) === CURLE_OPERATION_TIMEDOUT) {
@@ -219,16 +206,7 @@ class ApiClient
                     if (strlen($response)+strlen($chunk)>2097152) return 0;
                     $response .= $chunk; return strlen($chunk);
                 }];
-            $proxy = getenv('IPIPD_HTTP_PROXY');
-            if ($proxy !== false && $proxy !== '') {
-                $parts = parse_url($proxy);
-                if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http','https'], true) ||
-                    empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) ||
-                    (isset($parts['port']) && (!is_int($parts['port']) || $parts['port']<1 || $parts['port']>65535))) {
-                    throw new \DomainException('本地代理配置无效');
-                }
-                $options[CURLOPT_PROXY] = $proxy; $options[CURLOPT_PROXYTYPE] = CURLPROXY_HTTP;
-            }
+            $options = array_replace($options, self::outboundProxyOptions());
             curl_setopt_array($handle, $options);
             if (curl_exec($handle) === false) {
                 if (curl_errno($handle) === CURLE_OPERATION_TIMEDOUT) throw new \DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');
@@ -236,5 +214,26 @@ class ApiClient
             }
             return ['status'=>(int)curl_getinfo($handle, CURLINFO_HTTP_CODE), 'body'=>$response];
         } finally { curl_close($handle); }
+    }
+
+    /**
+     * Optional outbound proxy for restricted networks. The value comes only
+     * from the server process environment, never from an HTTP request or a
+     * stored interface record. Production therefore stays direct by default.
+     */
+    public static function outboundProxyOptions()
+    {
+        $proxy=getenv('IPIPD_HTTP_PROXY');
+        if($proxy===false || $proxy==='') return [];
+        $parts=parse_url($proxy);
+        $valid=is_array($parts)
+            && in_array(strtolower((string)($parts['scheme'] ?? '')),['http','https'],true)
+            && !empty($parts['host'])
+            && !isset($parts['user']) && !isset($parts['pass'])
+            && !isset($parts['query']) && !isset($parts['fragment'])
+            && (!isset($parts['path']) || $parts['path']==='' || $parts['path']==='/')
+            && (!isset($parts['port']) || (is_int($parts['port']) && $parts['port']>=1 && $parts['port']<=65535));
+        if(!$valid) throw new \DomainException('IPIPD 网络代理配置无效');
+        return [CURLOPT_PROXY=>$proxy,CURLOPT_PROXYTYPE=>CURLPROXY_HTTP];
     }
 }

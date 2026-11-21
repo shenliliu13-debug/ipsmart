@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.15']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.26']; }
     public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
@@ -37,6 +37,9 @@ class Ipipd
         if ($id<1) return ['status'=>400,'msg'=>'IPIPD 产品实例不存在'];
         try {
             \server\ipipd\logic\PurchaseRuntime::ensurePaidSnapshot($id);
+            // "Pull" is also the administrator's explicit reconciliation action
+            // for an already-paid native renewal. This never creates another bill.
+            \server\ipipd\logic\RenewalRuntime::reconcileForHost($id);
             return \server\ipipd\logic\NativeSyncResult::format(
                 \server\ipipd\logic\PurchaseRuntime::syncService()->syncExisting($id,'admin:'.get_admin_id()));
         } catch (\Throwable $e) {
@@ -47,6 +50,25 @@ class Ipipd
     public function adminArea($params=[])
     {
         return \server\ipipd\logic\AdminOrderInfo::forHost((int)($params['host']['id'] ?? 0));
+    }
+    /** Render delivered connection details in IDCsmart's native module field area. */
+    public function adminField($params=[])
+    {
+        return \server\ipipd\logic\AdminConnectionFields::forHost((int)($params['host']['id'] ?? 0));
+    }
+    /** Native admin Save: update connection display and customer delivery together. */
+    public function hostUpdate($params=[])
+    {
+        try {
+            \server\ipipd\logic\AdminConnectionFields::save(
+                (int)($params['host']['id'] ?? 0),
+                (array)($params['module_admin_field'] ?? [])
+            );
+            return ['status'=>200,'msg'=>'连接信息已保存'];
+        } catch (\Throwable $e) {
+            $message=trim(preg_replace('/[\x00-\x1f\x7f]/',' ',(string)$e->getMessage()));
+            return ['status'=>400,'msg'=>$message!=='' ? substr($message,0,160) : '连接信息保存失败'];
+        }
     }
     public function clientArea($params=[])
     {
@@ -174,7 +196,20 @@ class Ipipd
             }
         } catch (\Throwable $e) { /* keep the durable operation for the next pull/cron */ }
     }
-    public function renew($params) { return $this->blocked(); }
+    public function renew($params)
+    {
+        $host=$params['host'] ?? $params;
+        $id=is_object($host) && isset($host->id) ? (int)$host->id : (int)($host['id'] ?? 0);
+        if($id<1)return ['status'=>400,'msg'=>'IPIPD 产品实例不存在'];
+        try {
+            $row=\server\ipipd\logic\RenewalRuntime::nativeRenew($id);
+            if(($row['state'] ?? '')==='delivered')return ['status'=>200,'msg'=>'上游续费已确认，到期时间已同步'];
+            return ['status'=>200,'msg'=>'原生续费已到账，上游续费正在处理；可在到期时间检测中核对结果'];
+        } catch (\Throwable $e) {
+            $message=trim(preg_replace('/[\x00-\x1f\x7f]/',' ',(string)$e->getMessage()));
+            return ['status'=>400,'msg'=>$message!=='' ? substr($message,0,240) : '原生续费已到账，但上游续费任务创建失败，请在到期检测中核实'];
+        }
+    }
     public function afterSettle($params)
     {
         \server\ipipd\logic\PurchaseRuntime::created((int)($params['host_id'] ?? 0),(array)($params['custom'] ?? []));
@@ -185,7 +220,40 @@ class Ipipd
     public function suspendAccount($params) { return ['status'=>400,'msg'=>'尚无已确认的 IPIPD 暂停接口，未暂停上游资源']; }
     public function unsuspendAccount($params) { return ['status'=>400,'msg'=>'尚无已确认的 IPIPD 解除暂停接口，未操作上游资源']; }
     public function terminateAccount($params) { return ['status'=>400,'msg'=>'尚无已确认的 IPIPD 销毁接口，未销毁上游资源']; }
-    public function durationPrice($params) { return $this->blocked(); }
+    public function durationPrice($params)
+    {
+        try {
+            $host=$params['host'] ?? [];
+            $id=is_object($host) && isset($host->id) ? (int)$host->id : (int)($host['id'] ?? 0);
+            if($id<1)throw new \DomainException('IPIPD 产品实例不存在');
+            $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$id)->find();
+            if(!$snapshot)throw new \DomainException('缺少原购买快照');
+            $original=json_decode($snapshot['payload'],true);
+            if(!is_array($original))throw new \DomainException('原购买快照无效');
+            $product=\think\facade\Db::name('product')->where('id',(int)$snapshot['product_id'])->find();
+            $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',(int)$snapshot['product_id'])
+                ->where('server_id',(int)$snapshot['server_id'])->find();
+            if(!$product || !$mapping)throw new \DomainException('商品或资源映射不存在');
+            $pricing=\server\ipipd\logic\ProductPricing::quoteMapped($product,$mapping);
+            $resource=json_decode($mapping['resource'],true);
+            if(!is_array($resource))throw new \DomainException('商品资源映射无效');
+            $price=$pricing['price'];
+            $variantKey=is_string($original['variant_key'] ?? null) ? $original['variant_key'] : '';
+            if($variantKey!=='' && \server\ipipd\lib\ProductGroup::isGrouped($resource)) {
+                $price=\server\ipipd\lib\ProductGroup::salePriceForVariant($resource,$variantKey,$price);
+            }
+            return ['status'=>200,'msg'=>'续费周期价格读取成功','data'=>[[
+                'billing_cycle'=>$pricing['cycle'],
+                'duration'=>(int)$pricing['days']*86400,
+                'price'=>$price,
+                'base_price'=>$price,
+                'renew_amount'=>$price,
+                'force_price'=>true
+            ]]];
+        } catch (\Throwable $e) {
+            return ['status'=>400,'msg'=>$e->getMessage() ?: 'IPIPD 续费周期价格读取失败'];
+        }
+    }
     public function clientProductConfigOption($params)
     {
         $productId=(int)($params['product']['id'] ?? 0);

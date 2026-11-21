@@ -16,8 +16,15 @@ class RenewalSchema
             lease_token CHAR(32) NOT NULL DEFAULT '', lease_until INT UNSIGNED NOT NULL DEFAULT 0,
             next_at INT UNSIGNED NOT NULL DEFAULT 0, last_code VARCHAR(48) NOT NULL DEFAULT '',
             notice_state VARCHAR(24) NOT NULL DEFAULT 'none', create_time INT UNSIGNED NOT NULL, update_time INT UNSIGNED NOT NULL,
-            UNIQUE KEY request_intent(client_id,request_key), UNIQUE KEY bill(order_id), UNIQUE KEY bill_item(item_id),
+            UNIQUE KEY request_intent(client_id,request_key), KEY bill(order_id), UNIQUE KEY bill_item(item_id),
             UNIQUE KEY external_no(external_no), KEY host_state(host_id,state), KEY due(state,next_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $table=$p.'module_ipipd_renewal';
+        $billIndex=Db::query("SHOW INDEX FROM `{$table}` WHERE Key_name = 'bill'");
+        if ($billIndex && (int)($billIndex[0]['Non_unique'] ?? 1)===0) {
+            // Native batch renewal can place several IPIPD hosts in one paid order.
+            Db::execute("ALTER TABLE `{$table}` DROP INDEX `bill`");
+            Db::execute("ALTER TABLE `{$table}` ADD KEY `bill` (`order_id`)");
+        }
     }
 }

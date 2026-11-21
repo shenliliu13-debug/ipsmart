@@ -8,6 +8,7 @@ use server\ipipd\lib\ProductGroup;
 use server\ipipd\lib\PurchaseApi;
 use server\ipipd\lib\PurchaseGateway;
 use server\ipipd\lib\PurchaseRejectedException;
+use server\ipipd\lib\CredentialResetUnverifiedException;
 
 /** Durable new-purchase workflow. Never called from a customer-provided payment result. */
 class PurchaseService
@@ -622,6 +623,17 @@ class PurchaseService
             }
             $upstreamStatus=(int)$instance['status'];
             $hostStatus=[0=>'Pending',1=>'Pending',2=>'Active',3=>'Suspended',4=>'Failed',5=>'Failed'][$upstreamStatus];
+            // A paid native renewal extends the IDCsmart due time before the
+            // asynchronous upstream operation is confirmed. Reconcile that
+            // state before interpreting host/delivery expiry as an anomaly.
+            $pendingRenewal=Db::name('module_ipipd_renewal')->alias('r')->join('order b','b.id=r.order_id')
+                ->where('r.host_id',$id)->where('b.status','Paid')->where('r.state','<>','delivered')
+                ->field('r.id,r.order_id,r.state,r.last_code')->order('r.id','desc')->find();
+            if($pendingRenewal) {
+                return ['state'=>'renewal_pending','delivery'=>null,
+                    'renewal_state'=>(string)$pendingRenewal['state'],
+                    'renewal_code'=>(string)$pendingRenewal['last_code']];
+            }
             $deliveryChanges=[]; $hostChanges=['status'=>$hostStatus,'update_time'=>$this->now()];
             if ($upstreamStatus===2) {
                 if (!is_string($instance['ip']??null) || !filter_var($instance['ip'],FILTER_VALIDATE_IP) ||
@@ -665,13 +677,14 @@ class PurchaseService
                     $hostChanges['due_time']=$expires;
                 }
             }
-            // A read must not erase a paid-but-unfulfilled renewal.
+            // Recheck after the network read. A concurrent paid renewal must
+            // still prevent this read-only path from overwriting either time.
             $check=function () use ($id) {
                 return Db::name('module_ipipd_renewal')->alias('r')->join('order b','b.id=r.order_id')
                     ->where('r.host_id',$id)->where('b.status','Paid')->where('r.state','<>','delivered')->count();
             };
             if ($check()) return ['state'=>'renewal_pending','delivery'=>null];
-            $delivery=Db::transaction(function () use ($id,$host,$delivery,$deliveryChanges,$hostChanges,$check) {
+            $delivery=Db::transaction(function () use ($id,$host,$delivery,$deliveryChanges,$hostChanges,$check,$upstreamStatus,$instance) {
                 $current=Db::name('host')->where('id',$id)->lock(true)->find();
                 $locked=$this->table('delivery')->where('host_id',$id)->lock(true)->find();
                 if (!$current || $locked!==$delivery || $check()) throw new \DomainException('交付或续费处理中，请重新核实');
@@ -680,6 +693,9 @@ class PurchaseService
                 }
                 if ($deliveryChanges) $this->table('delivery')->where('host_id',$id)->update($deliveryChanges);
                 Db::name('host')->where('id',$id)->update($hostChanges);
+                if ($upstreamStatus===2) {
+                    NativeConnection::write($id,$instance['ip'],$instance['port'],$instance['username'],$instance['password'],$this->now());
+                }
                 return $this->table('delivery')->where('host_id',$id)->find();
             });
             return ['state'=>'delivered','delivery'=>$delivery,'host_status'=>$hostStatus];
@@ -817,7 +833,7 @@ class PurchaseService
         if ($expiry<=$this->now() || $active>$this->now()+300 || $expiry-$active < $s['data']['days']*86400-300) { throw new \UnexpectedValueException('invalid_instance_expiry'); }
         return ['host_id'=>$s['host_id'],'server_id'=>$s['server_id'],'proxy_id'=>$proxy,'ip'=>$i['ip'],'port'=>$i['port'],
             'credentials'=>$this->vault->seal(['username'=>$i['username'],'password'=>$i['password']],$this->context($s['host_id'],$s['server_id'],$proxy)),
-            'activated_at'=>$active,'expires_at'=>$expiry];
+            'activated_at'=>$active,'expires_at'=>$expiry,'native_username'=>$i['username'],'native_password'=>$i['password']];
     }
     private function context($host,$server,$proxy) { return 'ipipd:'.$host.':'.$server.':'.$proxy; }
     private function deliver($id,$token,array $s,array $delivery)
@@ -827,8 +843,12 @@ class PurchaseService
             if (!in_array($host['status'],['Pending','Failed'],true)) { $this->terminal($id,$token,'manual_review','HOST_STATE_CONFLICT'); return; }
             $locked=$this->fenced($id,$token)->lock(true)->find();
             if (!$locked || (int)$locked['item_id']!==(int)$item['id']) { return; }
+            $username=$delivery['native_username'];
+            $password=$delivery['native_password'];
+            unset($delivery['native_username'],$delivery['native_password']);
             $this->table('delivery')->insert($delivery);
             Db::name('host')->where('id',$id)->update(['status'=>'Active','active_time'=>$delivery['activated_at'],'due_time'=>$delivery['expires_at'],'update_time'=>$this->now()]);
+            NativeConnection::write($id,$delivery['ip'],$delivery['port'],$username,$password,$this->now());
             $this->table('outbox')->insert(['host_id'=>$id,'event'=>'host_active','state'=>'pending','created_at'=>$this->now()]);
             $this->terminal($id,$token,'delivered','DELIVERED');
         });
@@ -837,9 +857,10 @@ class PurchaseService
      * Rotate one delivered instance's upstream username/password and replace the
      * encrypted local delivery record. The upstream POST is issued at most once.
      */
-    public function resetCredentials($hostId,$clientId)
+    public function resetCredentials($hostId,$clientId,array $options=[])
     {
         if ((int)$clientId<=0) { throw new \DomainException('请先登录'); }
+        $request=$this->credentialResetRequest($options);
         $lock=''; $locked=false;
         try {
             list($snapshot,$host,$delivery)=$this->credentialResetTarget($hostId,$clientId);
@@ -864,25 +885,35 @@ class PurchaseService
             }
 
             try {
-                $fresh=$gateway->resetCredentials($currentDelivery['proxy_id']);
+                $fresh=$gateway->resetCredentials($currentDelivery['proxy_id'],$request);
             } catch (\Throwable $writeError) {
                 // The write may have succeeded even if its response was lost. A
                 // read-only instance lookup distinguishes changed from unchanged
                 // credentials without issuing a second write.
                 try { $observed=$gateway->currentCredentials($currentDelivery['proxy_id']); }
-                catch (\Throwable $readError) { throw new \DomainException('上游密码重置结果待核实，请勿重复操作'); }
+                catch (\Throwable $readError) {
+                    $this->credentialResetUnverified($hostId);
+                    throw new CredentialResetUnverifiedException(
+                        '修改结果暂未确认，请稍后点击“刷新”完成核对'
+                    );
+                }
                 if (hash_equals($old['username'],$observed['username']) && hash_equals($old['password'],$observed['password'])) {
-                    throw new \DomainException('上游未确认账号密码已变更，请刷新后再试');
+                    throw new \DomainException($this->credentialResetWriteMessage($writeError));
                 }
                 $fresh=$observed;
             }
             foreach (['username','password'] as $field) {
                 if (!is_string($fresh[$field] ?? null) || !preg_match('/^[A-Za-z0-9]{8,32}$/D',$fresh[$field])) {
-                    throw new \DomainException('上游返回的新账号密码格式无效');
+                    throw new \DomainException('返回的新账号密码格式无效，请点击“刷新”核对');
                 }
             }
+            if (!$request['random'] &&
+                (!hash_equals($request['username'],$fresh['username']) ||
+                 !hash_equals($request['password'],$fresh['password']))) {
+                throw new \DomainException('账号密码修改结果异常，请点击“刷新”核对');
+            }
             if (hash_equals($old['username'],$fresh['username']) && hash_equals($old['password'],$fresh['password'])) {
-                throw new \DomainException('上游未生成新的账号密码，请刷新后再试');
+                throw new \DomainException('未检测到新的账号密码，请刷新后再试');
             }
             $sealed=$this->vault->seal(['username'=>$fresh['username'],'password'=>$fresh['password']],
                 $this->context($hostId,$delivery['server_id'],$delivery['proxy_id']));
@@ -909,6 +940,7 @@ class PurchaseService
                     !hash_equals($fresh['password'],$check['password'])) {
                     throw new \DomainException('新账号密码完整性校验失败');
                 }
+                NativeConnection::write($hostId,$delivery['ip'],$delivery['port'],$fresh['username'],$fresh['password'],$this->now());
             });
             // Best-effort audit for customer-visible reset time and administrator
             // review. Credentials and response bodies are never recorded.
@@ -924,8 +956,131 @@ class PurchaseService
             }
         }
     }
-    private function credentialResetTarget($hostId,$clientId)
+    /**
+     * Read-only recovery after an uncertain credential write. It adopts the
+     * current upstream credentials only when they differ from the local value.
+     */
+    public function reconcileCredentials($hostId,$clientId)
     {
+        if ((int)$clientId<=0) { throw new \DomainException('请先登录'); }
+        $pending=$this->pendingCredentialReset($hostId);
+        if (!$pending) { throw new \DomainException('当前没有需要确认的连接信息'); }
+        $lock=''; $locked=false;
+        try {
+            list($snapshot,$host,$delivery)=$this->credentialResetTarget($hostId,$clientId,true);
+            $gateway=$this->gateway($snapshot);
+            if (!method_exists($gateway,'currentCredentials')) {
+                throw new \DomainException('当前接口不支持连接信息核对');
+            }
+            $lock='ipipd-reset-'.(int)$hostId;
+            $got=Db::query('SELECT GET_LOCK(?,10) AS acquired',[$lock]);
+            if (!is_array($got) || !isset($got[0]['acquired']) || (int)$got[0]['acquired']!==1) {
+                throw new \DomainException('该产品正在处理连接信息，请稍后再试');
+            }
+            $locked=true;
+            list($current,$currentHost,$currentDelivery)=$this->credentialResetTarget($hostId,$clientId,true);
+            if ($current['fingerprint']!==$snapshot['fingerprint'] ||
+                $currentDelivery['proxy_id']!==$delivery['proxy_id'] ||
+                !hash_equals($delivery['credentials'],$currentDelivery['credentials']) ||
+                $currentHost['status']!=='Active') {
+                throw new \DomainException('产品状态已变化，请刷新后再试');
+            }
+            try {
+                $observed=$gateway->currentCredentials($currentDelivery['proxy_id']);
+            } catch (\Throwable $readError) {
+                throw new \DomainException('连接信息暂时无法更新，请稍后再试');
+            }
+            $old=$this->vault->open($delivery['credentials'],
+                $this->context($hostId,$delivery['server_id'],$delivery['proxy_id']));
+            if (hash_equals($old['username'],$observed['username']) &&
+                hash_equals($old['password'],$observed['password'])) {
+                $this->table('recovery')->where('id',$pending['id'])->update([
+                    'outcome'=>'reconciled_unchanged','reason'=>'客户核对连接信息：未发生变更',
+                ]);
+                return ['host_id'=>(int)$hostId,'changed'=>false];
+            }
+            $sealed=$this->vault->seal($observed,
+                $this->context($hostId,$delivery['server_id'],$delivery['proxy_id']));
+            Db::transaction(function () use ($hostId,$clientId,$snapshot,$delivery,$sealed,$observed,$pending) {
+                list($current)=$this->authority($snapshot);
+                if ((int)$current['client_id']!==(int)$clientId || $current['status']!=='Active' ||
+                    (int)$current['is_delete']!==0) {
+                    throw new \DomainException('产品状态已变化，请刷新后再试');
+                }
+                $row=$this->table('delivery')->where('host_id',$hostId)->lock(true)->find();
+                if (!$row || $row['proxy_id']!==$delivery['proxy_id'] ||
+                    !hash_equals($delivery['credentials'],$row['credentials'])) {
+                    throw new \DomainException('交付记录已变化，请刷新后再试');
+                }
+                $updated=$this->table('delivery')->where('host_id',$hostId)
+                    ->where('proxy_id',$delivery['proxy_id'])->where('credentials',$delivery['credentials'])
+                    ->update(['credentials'=>$sealed]);
+                if ($updated!==1) { throw new \DomainException('连接信息保存失败，请稍后再试'); }
+                $saved=$this->table('delivery')->where('host_id',$hostId)->find();
+                $check=$saved ? $this->vault->open($saved['credentials'],
+                    $this->context($hostId,$saved['server_id'],$saved['proxy_id'])) : null;
+                if (!is_array($check) || !hash_equals($observed['username'],$check['username']) ||
+                    !hash_equals($observed['password'],$check['password'])) {
+                    throw new \DomainException('连接信息完整性校验失败，请稍后再试');
+                }
+                $this->table('recovery')->where('id',$pending['id'])->update([
+                    'outcome'=>'reconciled_changed','reason'=>'客户核对连接信息：已同步新凭证',
+                ]);
+                NativeConnection::write($hostId,$delivery['ip'],$delivery['port'],$observed['username'],$observed['password'],$this->now());
+            });
+            return ['host_id'=>(int)$hostId,'changed'=>true];
+        } finally {
+            if ($locked) {
+                try { Db::query('SELECT RELEASE_LOCK(?) AS released',[$lock]); } catch (\Throwable $e) {}
+            }
+        }
+    }
+    private function credentialResetUnverified($hostId)
+    {
+        $this->table('recovery')->insert([
+            'host_id'=>(int)$hostId,
+            'actor'=>'customer:self',
+            'reason'=>'账号密码修改结果待客户核对',
+            'sandbox_missing_autorenew'=>0,
+            'previous_code'=>'CREDENTIAL_RESET_UNVERIFIED',
+            'outcome'=>'uncertain',
+            'created_at'=>$this->now(),
+        ]);
+    }
+    private function pendingCredentialReset($hostId)
+    {
+        return $this->table('recovery')->where('host_id',(int)$hostId)
+            ->where('previous_code','CREDENTIAL_RESET_UNVERIFIED')
+            ->where('outcome','uncertain')->order('id','desc')->find();
+    }
+    private function credentialResetRequest(array $options)
+    {
+        $random=$options['random'] ?? true;
+        if ($random===true || $random===1 || $random==='1' || $random==='true') {
+            return ['random'=>true];
+        }
+        if (!in_array($random,[false,0,'0','false'],true)) {
+            throw new \DomainException('请选择账号密码修改方式');
+        }
+        $username=$options['username'] ?? null;
+        $password=$options['password'] ?? null;
+        if (!is_string($username) || !preg_match('/^[A-Za-z0-9]{8,32}$/D',$username)) {
+            throw new \DomainException('用户名需为 8–32 位字母或数字');
+        }
+        if (!is_string($password) || !preg_match('/^[A-Za-z0-9]{8,32}$/D',$password)) {
+            throw new \DomainException('密码需为 8–32 位字母或数字');
+        }
+        return ['random'=>false,'username'=>$username,'password'=>$password];
+    }
+    private function credentialResetWriteMessage(\Throwable $e)
+    {
+        return '账号密码未修改，请稍后重试；如持续失败请联系管理员';
+    }
+    private function credentialResetTarget($hostId,$clientId,$allowPending=false)
+    {
+        if (!$allowPending && $this->pendingCredentialReset($hostId)) {
+            throw new \DomainException('请先点击“刷新”，确认上次修改结果');
+        }
         $snapshot=$this->snapshot($hostId);
         list($host)=$this->authority($snapshot);
         if ((int)$host['client_id']!==(int)$clientId || $host['status']!=='Active' || (int)$host['is_delete']!==0) {
@@ -959,7 +1114,8 @@ class PurchaseService
         $product=Db::name('product')->where('id',$s['product_id'])->find();
         $result=['host_id'=>(int)$hostId,'state'=>$state,'credentials_available'=>false,'credentials_reset_available'=>false,
             'product_name'=>$product ? $product['name'] : '', 'host_status'=>$host['status'],
-            'order_id'=>(int)$host['order_id'],'billing_cycle'=>$host['billing_cycle_name']];
+            'order_id'=>(int)$host['order_id'],'billing_cycle'=>$host['billing_cycle_name'],
+            'created_at'=>(int)$host['create_time']];
         if ($state==='manual_review') {
             $result['review_message']=($op['last_code']==='AUTORENEW_UNVERIFIED') ? '上游自动续费状态未明确，等待管理员核实；请勿重复购买。' : '上游结果或本地状态需要管理员核实；请勿重复购买。';
         }
@@ -967,16 +1123,24 @@ class PurchaseService
         $d=$this->table('delivery')->where('host_id',$hostId)->find();
         if (!$d) { throw new \DomainException('交付记录需核实'); }
         if ($host['status']==='Pending') { $result['state']='local_review'; }
-        $result['ip']=$d['ip']; $result['port']=(int)$d['port']; $result['expires_at']=(int)$d['expires_at'];
+        $result['ip']=$d['ip']; $result['port']=(int)$d['port'];
+        // Customer-visible expiry is the native IDCsmart entitlement. Delivery
+        // expiry remains the last upstream-confirmed value for fulfillment and
+        // expiry-anomaly checks; native renewal may legitimately extend due_time
+        // before the asynchronous upstream renewal has been confirmed.
+        $result['expires_at']=(int)$host['due_time']>0 ? (int)$host['due_time'] : (int)$d['expires_at'];
         $exception=$this->table('recovery')->where('host_id',$hostId)->where('sandbox_missing_autorenew',1)->whereIn('outcome',['claimed','delivered'])->find();
         if ($exception) { $result['notice']='沙箱测试订单：自动续费字段未返回，状态仍未知；已按本次测试授权交付，不代表已关闭自动续费。'; }
-        $result['credentials_available']=$host['status']==='Active' && (int)$d['expires_at']>$this->now();
-        $result['credentials_reset_available']=$result['credentials_available'] && PurchaseRuntime::resetEnabled();
+        $pendingReset=$this->pendingCredentialReset($hostId);
+        $result['credentials_reconcile_required']=!empty($pendingReset);
+        $result['credentials_available']=$host['status']==='Active' && (int)$result['expires_at']>$this->now();
+        $result['credentials_reset_available']=$result['credentials_available'] && !$pendingReset;
         $lastReset=$this->table('recovery')->where('host_id',$hostId)
             ->where('previous_code','CREDENTIAL_RESET')->order('id','desc')->value('created_at');
         if ($lastReset) { $result['credentials_reset_at']=(int)$lastReset; }
         if ($reveal) {
             if (!$result['credentials_available']) { throw new \DomainException('当前状态不能读取连接凭证'); }
+            if ($pendingReset) { throw new \DomainException('连接信息待确认，请先重新读取'); }
             $result['credentials']=$this->vault->open($d['credentials'],$this->context($hostId,$d['server_id'],$d['proxy_id']));
         }
         return $result;

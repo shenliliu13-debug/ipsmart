@@ -1,12 +1,27 @@
-<section id="ipipd-renewal" data-host-id="{$ipipd_host_id}" style="padding:24px;background:white;margin-top:16px" aria-labelledby="ipipd-renewal-title">
-  <h2 id="ipipd-renewal-title">手动续费</h2>
-  <label for="ipipd-renewal-days">续费周期</label>
-  <select id="ipipd-renewal-days"><option value="30">30 天</option><option value="60">60 天</option><option value="90">90 天</option></select>
-  <button type="button" id="ipipd-renewal-quote">查询续费价格</button>
-  <p id="ipipd-renewal-price"></p>
-  <button type="button" id="ipipd-renewal-create" disabled>确认生成续费账单</button>
+<link rel="stylesheet" href="/plugins/server/ipipd/template/client/renewal.css?v=20261120-ui1" />
+<section id="ipipd-renewal" data-host-id="{$ipipd_host_id}" aria-labelledby="ipipd-renewal-title">
+  <header class="ipipd-renewal-head">
+    <div>
+      <span class="ipipd-renewal-kicker">IPIPD 服务管理</span>
+      <h2 id="ipipd-renewal-title">手动续费</h2>
+      <p>选择续费周期后查询价格，再生成原生续费账单。</p>
+    </div>
+    <button type="button" id="ipipd-renewal-refresh">刷新记录</button>
+  </header>
+  <div class="ipipd-renewal-quote">
+    <label for="ipipd-renewal-days">
+      <span>续费周期</span>
+      <select id="ipipd-renewal-days"><option value="30">30 天</option><option value="60">60 天</option><option value="90">90 天</option></select>
+    </label>
+    <button type="button" id="ipipd-renewal-quote" class="ipipd-renewal-primary">查询续费价格</button>
+  </div>
+  <div class="ipipd-renewal-price-panel">
+    <span>应付金额</span>
+    <strong id="ipipd-renewal-price">尚未查询</strong>
+    <button type="button" id="ipipd-renewal-create" class="ipipd-renewal-primary" disabled>生成续费账单</button>
+  </div>
   <p id="ipipd-renewal-message" role="status" aria-live="polite"></p>
-  <button type="button" id="ipipd-renewal-refresh">刷新续费记录</button>
+  <h3>续费记录</h3>
   <ul id="ipipd-renewal-history"></ul>
 </section>
-<script defer src="/plugins/server/ipipd/template/client/renewal.js?v=20261028-defer1"></script>
+<script defer src="/plugins/server/ipipd/template/client/renewal.js?v=20261120-ui1"></script>

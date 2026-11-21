@@ -40,6 +40,7 @@ Route::group('console/v1/ipipd',function () {
     Route::get('host/:host_id/delivery',$controller.'status');
     Route::post('host/:host_id/credentials',$controller.'credentials');
     Route::post('host/:host_id/credentials/reset',$controller.'resetCredentials');
+    Route::post('host/:host_id/credentials/reconcile',$controller.'reconcileCredentials');
     $renew='\\server\\ipipd\\controller\\home\\RenewalController@';
     Route::get('host/:host_id/renewals',$renew.'history');
     Route::post('host/:host_id/renewals/quote',$renew.'quote');

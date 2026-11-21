@@ -7,7 +7,7 @@
   const labels={unpaid:'待付款',ready:'已付款，等待续费',submitting:'续费提交中',processing:'处理中',uncertain:'结果待核实，请勿重复付款',manual_review:'需要管理员核实',failed_confirmed:'处理失败，请联系管理员处理款项',delivered:'续费已确认',cancelled:'已取消'};
   const message=t=>{el('message').textContent=t;};
   function controls(){el('days').disabled=busy||!enabled;el('quote').disabled=busy||!enabled;el('create').disabled=busy||!canBill||!quote;el('refresh').disabled=busy;}
-  function invalidate(){quote=null;key=null;el('price').textContent='';controls();}
+  function invalidate(){quote=null;key=null;el('price').textContent='尚未查询';controls();}
   function unwrap(r){if(!r||!r.data||r.data.status!==200)throw new Error(r&&r.data&&r.data.msg||'请求失败');return r.data.data;}
   async function refresh(){
     const data=unwrap(await window.Axios.get('/ipipd/host/'+host+'/renewals'));enabled=data.enabled===true;canBill=data.can_bill===true;

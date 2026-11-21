@@ -10,8 +10,18 @@ class ExpiryApi extends PurchaseApi
     }
     public function inspect($proxyId)
     {
-        $rows=$this->singlePage($this->post('/openapi/v2/static/instances',[
-            'proxyIds'=>[self::identifier($proxyId)],'current'=>0,'size'=>2]));
-        return $rows ? $rows[0] : null;
+        $body=['proxyIds'=>[self::identifier($proxyId)],'current'=>0,'size'=>2];
+        for($attempt=1;$attempt<=2;$attempt++) {
+            try {
+                $rows=$this->singlePage($this->post('/openapi/v2/static/instances',$body));
+                return $rows ? $rows[0] : null;
+            } catch (\DomainException $e) {
+                $transient=strpos($e->getMessage(),'IPIPD 连接超时')===0 ||
+                    strpos($e->getMessage(),'IPIPD 连接失败')===0;
+                if($attempt===2 || !$transient) throw $e;
+                // Instance search is read-only, so one bounded retry is safe.
+                usleep(250000);
+            }
+        }
     }
 }

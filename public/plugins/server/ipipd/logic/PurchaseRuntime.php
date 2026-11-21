@@ -19,7 +19,6 @@ class PurchaseRuntime
     }
     public static function enabled() { return getenv('IPIPD_FULFILLMENT_ENABLED')==='1'; }
     public static function readEnabled() { return self::enabled() || getenv('IPIPD_DELIVERY_READ_ENABLED')==='1'; }
-    public static function resetEnabled() { return getenv('IPIPD_CREDENTIAL_RESET_ENABLED')==='1'; }
     public static function recoveryEnabled() { return getenv('IPIPD_RECOVERY_ENABLED')==='1'; }
     public static function recoveryService()
     {
@@ -37,10 +36,9 @@ class PurchaseRuntime
         // Read service cannot reach upstream even if accidentally used for recovery/worker work.
         return new PurchaseService(function () { throw new \DomainException('只读服务禁止上游请求'); },new CredentialVault(getenv('IPIPD_CREDENTIAL_KEY')));
     }
-    /** Explicit opt-in write service for rotating an existing delivered instance's credentials. */
+    /** Write service for rotating an existing delivered instance's credentials. */
     public static function resetService()
     {
-        if (!self::resetEnabled()) { throw new \DomainException('账号密码重置尚未启用'); }
         return new PurchaseService(function ($id) {
             $server=Db::name('server')->where('id',$id)->find();
             if (!$server || $server['module']!=='ipipd' || (int)$server['status']!==1 || (int)$server['upstream_use']!==0) { throw new \DomainException('接口未启用'); }

@@ -156,10 +156,12 @@ class PurchaseApi implements PurchaseGateway
     {
         $ch=curl_init(); $response='';
         try {
-            curl_setopt_array($ch,[CURLOPT_URL=>$url,CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$body,CURLOPT_HTTPHEADER=>$headers,
+            $options=[CURLOPT_URL=>$url,CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$body,CURLOPT_HTTPHEADER=>$headers,
                 CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,
                 CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>20,
-                CURLOPT_WRITEFUNCTION=>function ($h,$chunk) use (&$response) { if (strlen($response)+strlen($chunk)>2097152) { return 0; } $response.=$chunk; return strlen($chunk); }]);
+                CURLOPT_WRITEFUNCTION=>function ($h,$chunk) use (&$response) { if (strlen($response)+strlen($chunk)>2097152) { return 0; } $response.=$chunk; return strlen($chunk); }];
+            $options=array_replace($options,ApiClient::outboundProxyOptions());
+            curl_setopt_array($ch,$options);
             if (curl_exec($ch)===false) {
                 if (curl_errno($ch)===CURLE_OPERATION_TIMEDOUT) {
                     throw new \DomainException('IPIPD 连接超时；请检查服务器出网或代理设置');

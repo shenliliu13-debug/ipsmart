@@ -1,0 +1,208 @@
+#ipipd-renewal {
+  max-width: 960px;
+  margin-top: 16px;
+  padding: 24px;
+  border: 1px solid #e3e8ef;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(30, 55, 90, .05);
+  color: #263244;
+  font: 13px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+#ipipd-renewal .ipipd-renewal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+#ipipd-renewal .ipipd-renewal-kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: #8290a5;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+#ipipd-renewal h2 {
+  margin: 0;
+  color: #172033;
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+#ipipd-renewal .ipipd-renewal-head p {
+  margin: 6px 0 0;
+  color: #748296;
+  font-size: 11px;
+}
+
+#ipipd-renewal h3 {
+  margin: 20px 0 8px;
+  color: #344054;
+  font-size: 13px;
+}
+
+#ipipd-renewal button {
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid #cfd8e5;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+#ipipd-renewal button:hover:not(:disabled) {
+  border-color: #aebdd0;
+  box-shadow: 0 4px 12px rgba(38, 60, 92, .07);
+}
+
+#ipipd-renewal button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+#ipipd-renewal button:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+
+#ipipd-renewal .ipipd-renewal-primary {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+#ipipd-renewal .ipipd-renewal-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+#ipipd-renewal .ipipd-renewal-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 17px;
+}
+
+#ipipd-renewal label {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 6px;
+  color: #475467;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+#ipipd-renewal select {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #d5dde8;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #263244;
+  font: 12px/1.45 inherit;
+}
+
+#ipipd-renewal .ipipd-renewal-price-panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #dbe5f2;
+  border-radius: 11px;
+  background: #f7faff;
+}
+
+#ipipd-renewal .ipipd-renewal-price-panel span {
+  color: #748296;
+  font-size: 11px;
+}
+
+#ipipd-renewal .ipipd-renewal-price-panel strong {
+  color: #25334a;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+#ipipd-renewal #ipipd-renewal-message {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e1e8f2;
+  border-radius: 9px;
+  background: #f7f9fc;
+  color: #5d6e84;
+  font-size: 11px;
+}
+
+#ipipd-renewal #ipipd-renewal-message:empty {
+  display: none;
+}
+
+#ipipd-renewal #ipipd-renewal-history {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#ipipd-renewal #ipipd-renewal-history:empty::before {
+  padding: 13px;
+  border: 1px dashed #d8e1ec;
+  border-radius: 9px;
+  color: #8290a5;
+  font-size: 11px;
+  content: "暂无续费记录";
+}
+
+#ipipd-renewal #ipipd-renewal-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid #e3e8ef;
+  border-radius: 9px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+#ipipd-renewal #ipipd-renewal-history a {
+  color: #2563eb;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+#ipipd-renewal #ipipd-renewal-history a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 700px) {
+  #ipipd-renewal {
+    padding: 17px;
+  }
+  #ipipd-renewal .ipipd-renewal-head {
+    flex-direction: column;
+  }
+  #ipipd-renewal .ipipd-renewal-price-panel {
+    grid-template-columns: 1fr;
+  }
+  #ipipd-renewal #ipipd-renewal-history li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

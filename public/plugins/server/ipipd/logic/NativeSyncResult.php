@@ -17,6 +17,17 @@ class NativeSyncResult
             'renewal_pending'=>'存在已付款但尚未完成的续费，请先核实续费；未覆盖本地时间',
         ];
         $d=$result['delivery']??null;
+        if ($state==='renewal_pending') {
+            $renewalState=(string)($result['renewal_state']??'');
+            if ($renewalState==='manual_review') {
+                $message='续费结果需要人工核实，未覆盖本地到期时间';
+            } elseif (in_array($renewalState,['submitting','processing','uncertain'],true)) {
+                $message='续费已提交上游，正在确认到期时间；请稍后再次点击“拉取”';
+            } else {
+                $message='续费账单已付款，正在提交上游；请稍后再次点击“拉取”';
+            }
+            return ['status'=>400,'msg'=>$message];
+        }
         if ($state!=='delivered' || !$d) return ['status'=>400,'msg'=>$messages[$state]??'交付结果需核实，未同步'];
         // Status and due_time are committed inside the module transaction. Do not
         // echo them into the native sync payload, which would bypass that fencing.

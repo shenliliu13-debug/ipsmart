@@ -1,34 +1,79 @@
-<link rel="stylesheet" href="/plugins/server/ipipd/template/client/delivery.css" />
+<link rel="stylesheet" href="/plugins/server/ipipd/template/client/delivery.css?v=20261121-labels1" />
 <section id="ipipd-delivery" data-host-id="{$ipipd_host_id}" aria-labelledby="ipipd-delivery-title">
-  <h2 id="ipipd-delivery-title">代理连接信息</h2>
-  <p id="ipipd-delivery-product"></p>
-  <p id="ipipd-delivery-status" role="status" aria-live="polite">正在读取交付状态…</p>
-  <p id="ipipd-delivery-notice" class="ipipd-help"></p>
-  <dl>
-    <dt>IP 地址</dt><dd id="ipipd-delivery-ip">—</dd>
-    <dt>端口</dt><dd id="ipipd-delivery-port">—</dd>
-    <dt>到期时间（本地时区）</dt><dd id="ipipd-delivery-expiry">—</dd>
-  </dl>
-  <div class="ipipd-actions">
-    <button type="button" id="ipipd-delivery-refresh">刷新状态</button>
-    <button type="button" id="ipipd-delivery-reveal" disabled>显示账号密码</button>
-    <button type="button" id="ipipd-delivery-hide" disabled>隐藏账号密码</button>
-    <button type="button" id="ipipd-delivery-reset" class="ipipd-danger" disabled>重置账号密码</button>
+  <header class="ipipd-delivery-head">
+    <div>
+      <h2 id="ipipd-delivery-title">实例信息</h2>
+      <p id="ipipd-delivery-product"></p>
+    </div>
+    <span id="ipipd-delivery-status" class="ipipd-delivery-status" role="status" aria-live="polite">正在读取交付状态…</span>
+  </header>
+
+  <p id="ipipd-delivery-notice" class="ipipd-delivery-notice"></p>
+
+  <div class="ipipd-delivery-connection" aria-label="实例信息">
+    <div class="ipipd-delivery-connection-field">
+      <span>IP 地址</span>
+      <strong id="ipipd-delivery-ip" class="ipipd-delivery-copyable" role="button" tabindex="0" aria-label="IP 地址，点击直接取用">—</strong>
+    </div>
+    <div class="ipipd-delivery-connection-field">
+      <span>端口</span>
+      <strong id="ipipd-delivery-port" class="ipipd-delivery-copyable" role="button" tabindex="0" aria-label="端口，点击直接取用">—</strong>
+    </div>
+    <div id="ipipd-delivery-secret" class="ipipd-delivery-auth-fields" hidden>
+      <div class="ipipd-delivery-connection-field">
+        <span>账号</span>
+        <div class="ipipd-delivery-secret-row">
+          <input id="ipipd-delivery-user" readonly autocomplete="off" spellcheck="false" aria-label="连接账号，点击直接取用" />
+        </div>
+      </div>
+      <div class="ipipd-delivery-connection-field">
+        <span>密码</span>
+        <div class="ipipd-delivery-secret-row">
+          <input id="ipipd-delivery-password" type="text" readonly autocomplete="off" spellcheck="false" aria-label="连接密码，点击直接取用" data-1p-ignore data-lpignore="true" />
+        </div>
+      </div>
+    </div>
+    <div class="ipipd-delivery-connection-field">
+      <span>订购时间</span>
+      <strong id="ipipd-delivery-created">—</strong>
+    </div>
+    <div class="ipipd-delivery-connection-field">
+      <span>到期时间</span>
+      <strong id="ipipd-delivery-expiry">—</strong>
+    </div>
   </div>
-  <div id="ipipd-delivery-reset-confirm" class="ipipd-reset-confirm" role="alertdialog" aria-labelledby="ipipd-delivery-reset-confirm-title" hidden>
-    <strong id="ipipd-delivery-reset-confirm-title">确认重置连接账号密码？</strong>
-    <p>连接账号和密码会立即更换，当前显示和本产品保存的旧连接信息将失效。</p>
-    <div class="ipipd-actions">
-      <button type="button" id="ipipd-delivery-reset-confirm-submit" class="ipipd-danger">确认重置</button>
+
+  <p id="ipipd-delivery-copy-status" class="ipipd-delivery-copy-status" role="status" aria-live="polite"></p>
+
+  <div class="ipipd-delivery-actions">
+    <button type="button" id="ipipd-delivery-copy-all" class="ipipd-delivery-copy-all" disabled>复制</button>
+    <button type="button" id="ipipd-delivery-refresh" class="ipipd-delivery-primary">刷新</button>
+    <button type="button" id="ipipd-delivery-reset" class="ipipd-delivery-danger" disabled>重置账号密码</button>
+  </div>
+
+  <div id="ipipd-delivery-reset-confirm" class="ipipd-delivery-confirm" role="dialog" aria-modal="false" aria-labelledby="ipipd-delivery-reset-confirm-title" hidden>
+    <strong id="ipipd-delivery-reset-confirm-title">修改代理密码</strong>
+    <label class="ipipd-delivery-reset-random">
+      <input id="ipipd-delivery-reset-random" type="checkbox" checked />
+      <span>随机生成账号密码</span>
+    </label>
+    <div id="ipipd-delivery-reset-custom" class="ipipd-delivery-reset-fields" hidden>
+      <label class="ipipd-delivery-reset-field">
+        <span>用户名</span>
+        <input id="ipipd-delivery-reset-username" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" />
+        <small id="ipipd-delivery-reset-username-error"></small>
+      </label>
+      <label class="ipipd-delivery-reset-field">
+        <span>密码</span>
+        <input id="ipipd-delivery-reset-password" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" />
+        <small id="ipipd-delivery-reset-password-error"></small>
+      </label>
+    </div>
+    <p id="ipipd-delivery-reset-error" class="ipipd-delivery-reset-error" role="alert" hidden></p>
+    <div class="ipipd-delivery-actions">
+      <button type="button" id="ipipd-delivery-reset-confirm-submit" class="ipipd-delivery-danger">确认修改</button>
       <button type="button" id="ipipd-delivery-reset-cancel">取消</button>
     </div>
   </div>
-  <p id="ipipd-delivery-reset-info" class="ipipd-help" hidden></p>
-  <div id="ipipd-delivery-secret" hidden>
-    <label>连接账号<input id="ipipd-delivery-user" readonly autocomplete="off" spellcheck="false" /></label>
-    <label>连接密码<input id="ipipd-delivery-password" readonly autocomplete="off" spellcheck="false" /></label>
-  </div>
-  <p class="ipipd-help">账号密码仅按需显示，60 秒后或切换页面时隐藏。请妥善保管，不要发送到工单或聊天中。</p>
 </section>
-<script defer src="/plugins/server/ipipd/template/client/delivery.js?v=20261030-reset2"></script>
-{include file="../public/plugins/server/ipipd/template/client/renewal.html" /}
+<script defer src="/plugins/server/ipipd/template/client/delivery.js?v=20261121-labels1"></script>

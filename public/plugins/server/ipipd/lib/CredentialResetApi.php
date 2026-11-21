@@ -12,13 +12,19 @@ class CredentialResetApi extends PurchaseApi
         parent::__construct($url,$app,$secret,true,$transport);
     }
 
-    public function resetCredentials($proxyId)
+    public function resetCredentials($proxyId,array $options=[])
     {
         $proxy=self::identifier($proxyId);
-        $data=$this->post('/openapi/v2/static/instances/update-credentials',[
+        $options=self::requestOptions($options);
+        $body=[
             'proxyIds'=>[$proxy],
-            'random'=>true,
-        ]);
+            'random'=>$options['random'],
+        ];
+        if (!$options['random']) {
+            $body['username']=$options['username'];
+            $body['password']=$options['password'];
+        }
+        $data=$this->post('/openapi/v2/static/instances/update-credentials',$body);
         if (!is_array($data)) { throw new \UnexpectedValueException('credential_reset_response_invalid'); }
         foreach (['successCount','failureCount','totalCount'] as $field) {
             if (array_key_exists($field,$data) && (!is_int($data[$field]) || $data[$field]<0)) {
@@ -62,5 +68,20 @@ class CredentialResetApi extends PurchaseApi
             }
         }
         return ['username'=>$username,'password'=>$password];
+    }
+
+    private static function requestOptions(array $options)
+    {
+        $random=$options['random'] ?? true;
+        if ($random===true || $random===1 || $random==='1' || $random==='true') {
+            return ['random'=>true];
+        }
+        if (!in_array($random,[false,0,'0','false'],true)) {
+            throw new \UnexpectedValueException('credential_reset_options_invalid');
+        }
+        $username=$options['username'] ?? null;
+        $password=$options['password'] ?? null;
+        self::validated($username,$password);
+        return ['random'=>false,'username'=>$username,'password'=>$password];
     }
 }

@@ -17,7 +17,7 @@ class RenewalService
     }
     private function now(){return (int)call_user_func($this->clock);}
     private function table(){return Db::name('module_ipipd_renewal');}
-    private function context($hostId,$clientId,$lock=false,$requireOperational=true)
+    private function context($hostId,$clientId,$lock=false,$requireOperational=true,$allowNativeExtension=false)
     {
         if ($clientId<=0 || $hostId<=0) throw new \DomainException('请登录并选择本人的产品');
         $h=Db::name('host')->where('id',$hostId)->where('client_id',$clientId)->lock($lock)->find();
@@ -27,7 +27,8 @@ class RenewalService
         if (!$h || !$s || !$d || !$op || $op['state']!=='delivered' || $h['status']!=='Active' || (int)$h['is_delete']!==0 ||
             (int)$h['is_sub']!==0 || (int)$h['is_ontrial']!==0 || (int)$h['client_id']!==(int)$s['client_id'] ||
             (int)$h['product_id']!==(int)$s['product_id'] || (int)$h['server_id']!==(int)$s['server_id'] || (int)$h['order_id']!==(int)$s['order_id'] ||
-            (int)$d['server_id']!==(int)$s['server_id'] || (int)$h['due_time']!==(int)$d['expires_at']) throw new \DomainException('产品归属、交付或本地有效期需核实');
+            (int)$d['server_id']!==(int)$s['server_id'] ||
+            (!$allowNativeExtension && (int)$h['due_time']!==(int)$d['expires_at'])) throw new \DomainException('产品归属、交付或本地有效期需核实');
         $original=Db::name('order')->where('id',$s['order_id'])->find();
         if (!$original || $original['status']!=='Paid' || $original['refund_amount']!=='0.00' || (int)$original['is_refund']!==0 ||
             (int)$original['is_recycle']!==0 || (int)$original['client_id']!==$clientId) throw new \DomainException('原购买账单需核实');
@@ -87,6 +88,80 @@ class RenewalService
         if (!$h || $clientId<=0) throw new \DomainException('无权访问该产品');
         return array_map(function($r){return $this->present($r);},$this->table()->where('host_id',$hostId)->where('client_id',$clientId)->order('id','desc')->limit(20)->select()->toArray());
     }
+    public function latest($id)
+    {
+        $r=$this->table()->where('id',(int)$id)->find();
+        if(!$r)throw new \DomainException('续费任务不存在');
+        return $this->present($r);
+    }
+    private function nativeOrderItem($hostId,$orderId=0)
+    {
+        $query=Db::name('order_item')->alias('i')->join('order o','o.id=i.order_id')
+            ->where('i.host_id',(int)$hostId)->where('i.type','renew')->where('o.status','Paid')
+            ->where('o.is_recycle',0)->field('i.*');
+        if($orderId>0)$query->where('i.order_id',(int)$orderId);
+        $item=$query->order('i.id','desc')->find();
+        if(!$item)throw new \DomainException('未找到已付款的 IDCsmart 原生续费订单');
+        return $item;
+    }
+    /**
+     * Adopt a paid IDCsmart native renewal into the durable IPIPD worker.
+     * Native renewal already owns billing and local due-time presentation; the
+     * module only performs the upstream operation and reconciles delivery.
+     */
+    public function adoptNative($hostId,$orderId=0)
+    {
+        $hostId=(int)$hostId; $orderId=(int)$orderId;
+        $item=$this->nativeOrderItem($hostId,$orderId);
+        $existing=$this->table()->where('item_id',$item['id'])->find();
+        if($existing)return $this->present($existing);
+        return Db::transaction(function()use($hostId,$item){
+            $existing=$this->table()->where('item_id',$item['id'])->lock(true)->find();
+            if($existing)return $this->present($existing);
+            $clientId=(int)$item['client_id'];
+            list($h,$snapshotRow,$delivery,$original)=$this->context($hostId,$clientId,true,true,true);
+            $native=Db::name('addon_idcsmart_renew')->where('id',(int)$item['rel_id'])
+                ->where('host_id',$hostId)->where('status','Completed')->find();
+            if(!$native)throw new \DomainException('IDCsmart 原生续费记录尚未完成');
+            $duration=(int)($native['new_billing_cycle_time'] ?? 0);
+            if($duration<=0 || $duration%86400!==0)throw new \DomainException('原生续费周期无法识别');
+            $days=intdiv($duration,86400);
+            if(!in_array($days,[30,60,90],true))throw new \DomainException('上游仅支持 30/60/90 天续费');
+            $price=PurchasePricePolicy::amount($item['amount'] ?? null);
+            $before=(int)$delivery['expires_at'];
+            $expected=(int)$h['due_time'];
+            if($before<=0 || $expected<=$before)throw new \DomainException('原生续费后的本地到期时间异常');
+            $mapping=Db::name('module_ipipd_product')->where('product_id',(int)$snapshotRow['product_id'])
+                ->where('server_id',(int)$snapshotRow['server_id'])->find();
+            if(!$mapping)throw new \DomainException('缺少商品资源映射');
+            $mappingResource=json_decode($mapping['resource'],true);
+            if(!is_array($mappingResource))throw new \DomainException('商品资源映射无效');
+            $variantKey=is_string($original['variant_key'] ?? null) ? $original['variant_key'] : '';
+            $cost=PurchasePricePolicy::costForOrder($mapping,$days,$price,$variantKey);
+            $currency=(string)configuration('currency_code');
+            if($currency==='')throw new \DomainException('网站结算币种未配置');
+            $raw=random_bytes(16);$raw[6]=chr((ord($raw[6])&0x0f)|0x40);$raw[8]=chr((ord($raw[8])&0x3f)|0x80);
+            $requestKey=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($raw),4));
+            $snapshot=[
+                'native_order'=>true,'native_renew_id'=>(int)$native['id'],
+                'host_id'=>$hostId,'client_id'=>$clientId,'product_id'=>(int)$snapshotRow['product_id'],
+                'server_id'=>(int)$snapshotRow['server_id'],'fingerprint'=>$snapshotRow['fingerprint'],
+                'proxy_id'=>$delivery['proxy_id'],'resource'=>$original['resource'],'currency'=>$currency,
+                'days'=>$days,'price'=>$price,'before_expiry'=>$before,'expected_expiry'=>$expected,
+                'ip'=>$delivery['ip'],'port'=>(int)$delivery['port'],'upstream_cost'=>$cost,
+                'minimum_net'=>PurchasePricePolicy::minimumNet($cost),
+                'pricing_policy'=>PurchasePricePolicy::VERSION,'field_policy'=>RenewalRules::FIELD_POLICY
+            ];
+            $now=$this->now();
+            $id=$this->table()->insertGetId([
+                'host_id'=>$hostId,'client_id'=>$clientId,'order_id'=>(int)$item['order_id'],'item_id'=>(int)$item['id'],
+                'request_key'=>$requestKey,'payload'=>json_encode($snapshot),'external_no'=>'I2N'.bin2hex(random_bytes(16)),
+                'state'=>'ready','attempts'=>0,'polls'=>0,'notice_state'=>'native','next_at'=>$now,
+                'create_time'=>$now,'update_time'=>$now
+            ]);
+            return $this->present($this->table()->where('id',$id)->find());
+        });
+    }
     public function create($hostId,$clientId,$days,$key,$expectedPrice)
     {
         $hostId=(int)$hostId; $clientId=(int)$clientId;
@@ -138,19 +213,24 @@ class RenewalService
     {
         $s=json_decode($r['payload'],true);
         $o=Db::name('order')->where('id',$r['order_id'])->lock(true)->find();
+        $native=!empty($s['native_order']);
         if (!is_array($s) || !$o || $o['status']!==($paid?'Paid':'Unpaid') || (int)$o['client_id']!==$s['client_id'] ||
             bccomp($o['amount'],'0.00',2)<=0 || $o['refund_amount']!=='0.00' || (int)$o['is_refund']!==0 || (int)$o['is_recycle']!==0 ||
             ($paid && $o['amount_unpaid']!=='0.00') || (!$paid && bcadd($o['credit'],$o['amount_unpaid'],2)!==$o['amount'])) throw new \DomainException('续费账单付款、金额或退款状态不匹配');
-        $mapping=Db::name('module_ipipd_product')->where('product_id',$s['product_id'])->where('server_id',$s['server_id'])->find();
-        if (!$mapping) throw new \DomainException('缺少商品资源映射');
-        $minimum=PurchasePricePolicy::minimumForSnapshot($s,$mapping,(int)$s['days'],$s['price']);
+        if (!$native) {
+            $mapping=Db::name('module_ipipd_product')->where('product_id',$s['product_id'])->where('server_id',$s['server_id'])->find();
+            if (!$mapping) throw new \DomainException('缺少商品资源映射');
+            $minimum=PurchasePricePolicy::minimumForSnapshot($s,$mapping,(int)$s['days'],$s['price']);
+        }
         $items=Db::name('order_item')->where('order_id',$r['order_id'])->lock(true)->select()->toArray();
         $total='0.00'; $base=[]; $adjustments='0.00';
         foreach($items as $item){
             $amount=PurchasePricePolicy::amount($item['amount'] ?? null);
             $total=bcadd($total,$amount,2);
             $sameHost=(int)$item['host_id']===(int)$s['host_id'];
-            if($sameHost && $item['type']==='ipipd_renew'){
+            if($native && $sameHost && $item['type']==='renew' && (int)$item['id']===(int)$r['item_id']){
+                $base[]=$item;
+            }elseif($sameHost && !$native && $item['type']==='ipipd_renew'){
                 $base[]=$item;
             }elseif($sameHost && PurchasePricePolicy::isAdjustmentType($item['type'])){
                 if((int)$item['client_id']!==(int)$s['client_id'] ||
@@ -164,14 +244,20 @@ class RenewalService
                 throw new \DomainException('续费账单包含未关联产品的优惠子项');
             }
         }
+        $expectedRel=$native?(int)$s['native_renew_id']:(int)$r['id'];
         if(bccomp($total,$o['amount'],2)!==0 || count($base)!==1 ||
-            (int)$base[0]['id']!==(int)$r['item_id'] || (int)$base[0]['rel_id']!==(int)$r['id'] ||
+            (int)$base[0]['id']!==(int)$r['item_id'] || (int)$base[0]['rel_id']!==$expectedRel ||
             (int)$base[0]['client_id']!==$s['client_id'] || (int)$base[0]['product_id']!==$s['product_id'] ||
             $base[0]['amount']!==$s['price']) throw new \DomainException('续费子项不匹配');
-        $net=bcadd($base[0]['amount'],$adjustments,2);
-        if(bccomp($net,$minimum,2)<0) throw new \DomainException('续费优惠后实付金额低于采购成本及最低利润，禁止自动续费');
-        list($h,$original,$d)=$this->context($s['host_id'],$s['client_id'],true,false);
-        if ($original['fingerprint']!==$s['fingerprint'] || $d['proxy_id']!==$s['proxy_id'] || (int)$d['expires_at']!==($r['state']==='delivered'?$s['expected_expiry']:$s['before_expiry'])) throw new \DomainException('续费实例或有效期已变化');
+        if(!$native){
+            $net=bcadd($base[0]['amount'],$adjustments,2);
+            if(bccomp($net,$minimum,2)<0) throw new \DomainException('续费优惠后实付金额低于采购成本及最低利润，禁止自动续费');
+        }
+        list($h,$original,$d)=$this->context($s['host_id'],$s['client_id'],true,false,$native);
+        if ($original['fingerprint']!==$s['fingerprint'] || $d['proxy_id']!==$s['proxy_id'] ||
+            (int)$d['expires_at']!==$s['before_expiry'] ||
+            ($native && (int)$h['due_time']!==$s['expected_expiry']) ||
+            (!$native && (int)$d['expires_at']!==(int)$h['due_time'])) throw new \DomainException('续费实例或有效期已变化');
         return $s;
     }
     public function beforePay($orderId,$currency=null)
@@ -200,10 +286,11 @@ class RenewalService
     {
         return $this->fenced($id,$token)->update(array_merge(['state'=>$state,'last_code'=>$code,'lease_until'=>0,'update_time'=>$this->now()],$extra));
     }
-    public function step($id)
+    public function step($id,$force=false)
     {
         $r=$this->table()->where('id',$id)->find();
-        if(!$r || !in_array($r['state'],['ready','submitting','processing','uncertain'],true) || (int)$r['lease_until']>$this->now() || (int)$r['next_at']>$this->now())return;
+        if(!$r || !in_array($r['state'],['ready','submitting','processing','uncertain'],true) ||
+            (int)$r['lease_until']>$this->now() || (!$force && (int)$r['next_at']>$this->now()))return;
         $s=json_decode($r['payload'],true); $token=bin2hex(random_bytes(16));
         try {$g=$this->gateway($s);} catch(\Throwable $e){$this->table()->where('id',$id)->where('state',$r['state'])->update(['last_code'=>'SOURCE_UNAVAILABLE','next_at'=>$this->now()+300]);return;}
         if($r['state']==='ready') {
@@ -250,7 +337,7 @@ class RenewalService
                     Db::name('module_ipipd_delivery')->where('host_id',$s['host_id'])->where('proxy_id',$s['proxy_id'])->update(['expires_at'=>$s['expected_expiry']]);
                     // Do not overwrite native identifier, state, credentials, billing cycle or renewal price.
                     Db::name('host')->where('id',$s['host_id'])->update(['due_time'=>$s['expected_expiry'],'update_time'=>$this->now()]);
-                    $this->finish($id,$token,'delivered','RENEWED',['notice_state'=>'pending']);
+                    $this->finish($id,$token,'delivered','RENEWED',['notice_state'=>!empty($s['native_order'])?'native':'pending']);
                 });
             } elseif($state==='failed_confirmed') {$this->finish($id,$token,$state,'UPSTREAM_FAILED');}
             else {$this->wait($r,$token,$state);}
