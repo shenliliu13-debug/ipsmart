@@ -10,6 +10,7 @@ Route::group(DIR_ADMIN.'/v1/ipipd',function () {
     Route::get('server/:server_id/directory',$controller.'directory');
     Route::post('server/:server_id/preview',$controller.'preview');
     Route::post('server/:server_id/import',$controller.'import');
+    Route::post('server/:server_id/append',$controller.'append');
     Route::get('operations','\\server\\ipipd\\controller\\admin\\OperationsController@index');
     Route::get('renewals','\\server\\ipipd\\controller\\admin\\OperationsController@renewals');
     Route::get('expiry/hosts','\\server\\ipipd\\controller\\admin\\ExpiryController@index');

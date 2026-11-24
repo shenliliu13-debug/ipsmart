@@ -10,7 +10,7 @@
   if (!root || root.dataset.initialized) return;
   root.dataset.initialized = '1';
   const element = name => root.querySelector('#ipipd-' + name);
-  const state = { token: '', serverId: '', currency: 'CNY', rows: [] };
+  const state = { token: '', serverId: '', currency: 'CNY', rows: [], mode: 'catalog' };
   let directory = null, directoryServer = '', directoryRequest = 0, stopped = false, previewRequest = 0, operation = 0;
   let directoryCities = [], inventoryLocations = { countries: [], cities: [] }, resultScope = '';
   const message = text => { element('message').textContent = text; };
@@ -57,6 +57,101 @@
         (sale === null ? '' : ' → 售价 ' + row.currency + ' ' + sale.toFixed(2));
     }
   };
+  const newRouteSale = (row, variant) => {
+    const cost = parsePrice(variant.upstreamPrice, '新增线路成本').number;
+    let sale = null, blocked = '';
+    if (row.pricingMode === 'profit_percent') {
+      try { sale = saleAtPercent(cost, Number(row.pricingValue || 0)); }
+      catch (error) { blocked = error.message; }
+    } else if (row.pricingMode === 'fixed') {
+      try { sale = parsePrice(row.pricingValue, '当前固定售价').number; }
+      catch (error) { blocked = error.message; }
+      if (sale !== null && sale < cost) blocked = '当前固定售价低于该线路成本';
+    } else {
+      blocked = '已有商品缺少计价规则';
+    }
+    return { cost, sale, blocked };
+  };
+  const renderNewRoutes = row => {
+    if (!row.newRouteRow) {
+      row.newRouteRow = document.createElement('tr');
+      row.newRouteRow.className = 'ipipd-new-routes-row';
+    }
+    row.newRouteRow.replaceChildren();
+    if (!row.newVariants.length) {
+      row.newRouteRow.hidden = true;
+      return;
+    }
+    const appendRoutes = async variants => {
+      if (!state.token) throw new Error('请先检测新增线路');
+      if (!variants.length) throw new Error('请选择要添加的新增线路');
+      if (variants.length > 100) throw new Error('每批最多添加 100 条线路');
+      const data = await request('post', 'server/' + state.serverId + '/append', {
+        preview_tokens: row.tokens,
+        selected: [{ key: row.key, variants: variants.map(variant => variant.key) }]
+      });
+      const item = (data.items || []).find(entry => entry.key === row.key);
+      if (!item) throw new Error('添加线路未返回结果，请重新检测');
+      const added = new Set(variants.map(variant => variant.key));
+      row.newVariants = row.newVariants.filter(entry => !added.has(entry.key));
+      if (state.mode === 'detect' && !row.newVariants.length) row.tr.hidden = true;
+      renderNewRoutes(row);
+      message('已向商品 #' + item.product_id + ' 添加 ' + item.appended + ' 条新线路；现有线路、售价和订单保持不变。');
+    };
+    row.newRouteRow.hidden = false;
+    const cell = document.createElement('td');
+    cell.colSpan = 6;
+    const box = document.createElement('div');
+    box.className = 'ipipd-new-routes';
+    const heading = document.createElement('strong');
+    heading.textContent = '新增线路';
+    box.appendChild(heading);
+    for (const variant of row.newVariants) {
+      const line = document.createElement('div');
+      line.className = 'ipipd-new-route';
+      const tag = directory && directory.tags.find(item => item.code === variant.tag);
+      const label = document.createElement('span');
+      label.className = 'ipipd-new-route-name';
+      label.textContent = [
+        Number(variant.ispType) === 2 ? '原生' : Number(variant.ispType) === 1 ? '广播' : '未知',
+        tag ? tag.name : (variant.tag || variant.businessType),
+        '可用 ' + variant.availableCount
+      ].join(' / ');
+      const price = document.createElement('span');
+      price.className = 'ipipd-new-route-price';
+      const calculated = newRouteSale(row, variant);
+      price.textContent = '成本 ' + row.currency + ' ' + calculated.cost.toFixed(2) +
+        (calculated.sale === null ? '' : ' → 售价 ' + row.currency + ' ' + calculated.sale.toFixed(2));
+      if (calculated.blocked) price.textContent += '（' + calculated.blocked + '）';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ipipd-button ipipd-button-primary ipipd-append-route';
+      button.textContent = '添加线路';
+      button.disabled = !!calculated.blocked;
+      button.setAttribute('aria-label', '添加线路 ' + label.textContent);
+      button.addEventListener('click', () => run(() => appendRoutes([variant])));
+      line.appendChild(label);
+      line.appendChild(price);
+      line.appendChild(button);
+      box.appendChild(line);
+    }
+    const eligible = row.newVariants.filter(variant => !newRouteSale(row, variant).blocked);
+    if (eligible.length > 1) {
+      const actions = document.createElement('div');
+      actions.className = 'ipipd-new-routes-actions';
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.className = 'ipipd-button ipipd-append-route-all';
+      all.textContent = '全部添加（' + eligible.length + '）';
+      all.disabled = eligible.length > 100;
+      all.setAttribute('aria-label', '添加全部可添加的新增线路');
+      all.addEventListener('click', () => run(() => appendRoutes(eligible)));
+      actions.appendChild(all);
+      box.appendChild(actions);
+    }
+    cell.appendChild(box);
+    row.newRouteRow.appendChild(cell);
+  };
   const selectedNewRows = () => state.rows.filter(row => !row.tr.hidden && row.checkbox.checked && !row.preserve);
   const applySelectedPricing = () => {
     const rows = selectedNewRows();
@@ -95,17 +190,17 @@
     const candidates = state.rows.filter(row => !row.tr.hidden && !row.checkbox.disabled);
     const selected = candidates.filter(row => row.checkbox.checked).length;
     const selectedNew = selectedNewRows().length;
-    master.disabled = !state.token || !candidates.length;
+    master.disabled = state.mode === 'detect' || !state.token || !candidates.length;
     master.checked = !!candidates.length && selected === candidates.length;
     master.indeterminate = selected > 0 && selected < candidates.length;
     element('selection-summary').textContent = candidates.length ? '已选 ' + selected + '/' + candidates.length + ' 项' +
       (selected > 100 ? '；每批最多 100 项，请取消部分勾选后导入。' : '；每批最多导入 100 项。') : '';
-    element('apply-pricing').disabled = !state.token || !selectedNew;
-    element('import').disabled = !state.token || !selected || selected > 100;
+    element('apply-pricing').disabled = state.mode === 'detect' || !state.token || !selectedNew;
+    element('import').disabled = state.mode === 'detect' || !state.token || !selected || selected > 100;
   };
   const invalidate = (clearLocations = false) => {
     previewRequest++;
-    state.token = ''; state.rows = []; element('rows').replaceChildren(); element('import').disabled = true;
+    state.token = ''; state.mode = 'catalog'; state.rows = []; element('rows').replaceChildren(); element('import').disabled = true;
     element('apply-pricing').disabled = true;
     element('pricing-summary').textContent = '尚未应用批量计价；新商品按各线路成本作为售价。';
     if (clearLocations) { clearInventoryFilters(); element('directory-summary').textContent = '等待当前接口的可用地区摘要。'; }
@@ -194,15 +289,18 @@
   };
   const renderRows = (rows, token, expires) => {
     for (const row of rows) {
-      const variants = Array.isArray(row.variants) && row.variants.length ? row.variants : [{
-        key: row.key,
-        businessType: row.resource.businessType,
-        ispType: row.resource.ispType,
-        tag: row.resource.tag,
-        available_count: row.available_count,
-        upstream_price: row.upstream_price,
-        currency: row.currency
-      }];
+      let variants = Array.isArray(row.variants) ? row.variants.slice() : [];
+      if (!variants.length && !row.existing_product_id && !row.legacy_migration) {
+        variants = [{
+          key: row.key,
+          businessType: row.resource.businessType,
+          ispType: row.resource.ispType,
+          tag: row.resource.tag,
+          available_count: row.available_count,
+          upstream_price: row.upstream_price,
+          currency: row.currency
+        }];
+      }
       if (!Number.isInteger(row.available_count) || row.available_count <= 0 || row.active === false) continue;
       const tr = document.createElement('tr');
       const cell = text => { const td = document.createElement('td'); if (text !== undefined) td.textContent = text; tr.appendChild(td); return td; };
@@ -278,10 +376,21 @@
           availableCount: variant.available_count, upstreamPrice: formatMoney(variant.upstream_price),
           query: { cityCode: row.resource.cityCode, ispType: variant.ispType, tag: variant.tag, businessType: variant.businessType }
         })),
-        pricingMode: 'profit_percent', pricingValue: '0.00' };
+        newVariants: (Array.isArray(row.new_variants) ? row.new_variants : []).map(variant => ({
+          key: variant.key, businessType: variant.businessType, ispType: variant.ispType, tag: variant.tag,
+          availableCount: variant.available_count, upstreamPrice: formatMoney(variant.upstream_price)
+        })),
+        pricingMode: row.existing_product_id && row.pricing ? row.pricing.mode : 'profit_percent',
+        pricingValue: row.existing_product_id && row.pricing
+          ? String(row.pricing.mode === 'fixed' ? (row.pricing.current_product_price || row.pricing.value) : row.pricing.value)
+          : '0.00' };
       rowState.variants.forEach((variant, index) => { variant.priceNode = variantViews[index] && variantViews[index].priceNode; });
       state.rows.push(rowState);
       refreshRowVariantPrices(rowState);
+      if (rowState.newVariants.length) {
+        renderNewRoutes(rowState);
+        element('rows').appendChild(rowState.newRouteRow);
+      }
     }
     updateSelectAll();
   };
@@ -311,9 +420,10 @@
   });
   element('dictionaries').addEventListener('click', () => run(async () => { invalidate(true); await loadDirectory(serverId()); }));
   element('stop').addEventListener('click', () => { stopped = true; message('正在停止；等待当前只读请求结束。已显示的部分结果不能导入。'); });
-  async function queryInventory() {
+  async function queryInventory(mode = 'catalog') {
+    const detectOnly = mode === 'detect';
     const selectedCountry = element('country').value, selectedCity = element('city').value;
-    invalidate(); const id = serverId();
+    invalidate(); state.mode = mode; const id = serverId();
     const revision = previewRequest;
     if (!selectedCountry && !selectedCity) throw new Error('请先选择国家 / 地区或城市，再查询库存；不会自动扫描全部国家');
     if ((!directory || String(directoryServer) !== String(id)) && !await loadDirectory(id)) return;
@@ -336,7 +446,7 @@
     let done = 0, omittedUnpriced = 0; const seen = new Set(), collected = new Map(); stopped = false; element('stop').hidden = false;
     const fetchQuery = async query => {
         if (stopped) throw new Error('查询已停止（' + done + '/' + total + '）。当前仅为部分结果，不允许导入；可缩小筛选范围重新查询。');
-        message('正在查询 ' + (done + 1) + '/' + total + '；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
+        message((detectOnly ? '正在检测新增线路 ' : '正在查询 ') + (done + 1) + '/' + total + '；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
         let data;
         try { data = await request('post', 'server/' + id + '/preview', query); }
         catch (error) { throw new Error('查询未完成（' + done + '/' + total + '），不能导入部分结果。' + errorMessage(error)); }
@@ -352,14 +462,17 @@
         if (revision !== previewRequest || String(id) !== String(element('server').value)) return;
         omittedUnpriced += Number(data.omitted_unpriced_variants) || 0;
         for (const row of data.rows) {
-          const variants = Array.isArray(row.variants) && row.variants.length ? row.variants : [{
-            key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
-            tag: row.resource.tag, available_count: row.available_count,
-            upstream_price: row.upstream_price, currency: row.currency
-          }];
+          let variants = Array.isArray(row.variants) ? row.variants.slice() : [];
+          if (!variants.length && !row.existing_product_id && !row.legacy_migration) {
+            variants = [{
+              key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
+              tag: row.resource.tag, available_count: row.available_count,
+              upstream_price: row.upstream_price, currency: row.currency
+            }];
+          }
           let group = collected.get(row.key);
           if (!group) {
-            group = {...row, variants: [], preview_tokens: [], expires_at: data.expires_at};
+            group = {...row, variants: [], new_variants: [], preview_tokens: [], expires_at: data.expires_at};
             collected.set(row.key, group);
           } else if (!group.existing_product_id && row.existing_product_id) {
             group.existing_product_id = row.existing_product_id;
@@ -372,8 +485,8 @@
           }
           group.preview_tokens.push(data.preview_token);
           group.expires_at = Math.min(group.expires_at, data.expires_at);
-          for (const variant of variants) {
-            if (seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
+          const appendVariant = (target, variant) => {
+            if (!variant || typeof variant.key !== 'string' || seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
             seen.add(variant.key);
             const rawCost = String(variant.upstream_price ?? '').trim();
             const cost = Number(rawCost);
@@ -381,29 +494,42 @@
               // A route without a trustworthy cost cannot be imported. Skip
               // only that route and keep every other priced route usable.
               omittedUnpriced++;
-              continue;
+              return;
             }
-            group.variants.push(variant);
+            target.push(variant);
             group.available_count = Math.max(group.available_count || 0, variant.available_count);
             group.upstream_price = Math.max(Number(group.upstream_price) || 0, cost).toFixed(2);
             if (group.currency && variant.currency && group.currency !== variant.currency) throw new Error('同一商品组的线路币种不一致');
             group.currency = variant.currency || group.currency;
-          }
-          if (!group.variants.length) collected.delete(row.key);
+          };
+          for (const variant of variants) appendVariant(group.variants, variant);
+          for (const variant of Array.isArray(row.new_variants) ? row.new_variants : []) appendVariant(group.new_variants, variant);
+          if (!group.variants.length && !group.new_variants.length) collected.delete(row.key);
         }
         if (seen.size > 10000) throw new Error('线路超过本页安全上限，未完成查询，请缩小范围');
       }
       if (stopped) throw new Error('查询已停止，部分结果不能导入');
-      renderRows(Array.from(collected.values()));
+      let resultRows = Array.from(collected.values());
+      if (detectOnly) resultRows = resultRows.filter(row => row.existing_product_id &&
+        Array.isArray(row.new_variants) && row.new_variants.length);
+      renderRows(resultRows);
       state.token = 'complete'; state.serverId = id; element('import').disabled = !state.rows.length;
-      for (const row of state.rows) row.checkbox.disabled = false;
+      for (const row of state.rows) row.checkbox.disabled = detectOnly;
       updateSelectAll();
-      message('查询完成 ' + done + '/' + total + '，合并为 ' + state.rows.length + ' 个有库存商品组。范围：' + scope + '。' +
-        (omittedUnpriced ? '已跳过 ' + omittedUnpriced + ' 条缺少可信上游价格的线路，这些线路不会导入。' : '') +
-        '未查询其他环境。库存不预留；过期的所选商品组会在导入前重新核实。');
+      if (detectOnly) {
+        const newCount = resultRows.reduce((count, row) => count + row.new_variants.length, 0);
+        message(newCount
+          ? '检测完成：发现 ' + resultRows.length + ' 个已导入商品、共 ' + newCount + ' 条新增线路。请手动添加需要的线路。'
+          : '检测完成：未发现新增线路。本次只执行了你手动触发的查询。');
+      } else {
+        message('查询完成 ' + done + '/' + total + '，合并为 ' + state.rows.length + ' 个有库存商品组。范围：' + scope + '。' +
+          (omittedUnpriced ? '已跳过 ' + omittedUnpriced + ' 条缺少可信上游价格的线路，这些线路不会导入。' : '') +
+          '未查询其他环境。库存不预留；过期的所选商品组会在导入前重新核实。');
+      }
     } finally { if (revision === previewRequest) element('stop').hidden = true; }
   }
   element('preview').addEventListener('click', () => run(queryInventory));
+  element('detect-new').addEventListener('click', () => run(() => queryInventory('detect')));
   element('import').addEventListener('click', () => run(async () => {
     if (!state.token) throw new Error('请先查询预览');
     if (!element('group').value) throw new Error('请选择二级商品分组');

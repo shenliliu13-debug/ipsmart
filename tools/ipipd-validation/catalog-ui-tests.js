@@ -46,10 +46,18 @@ function page(readyState, confirm = true, failQuery = 0) {
       const primary={key:groupKey+'-'+req.data.ispType+'-'+(req.data.tag||'ALL'),businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag,available_count:behavior.zero?0:999,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY'};
       const variants=behavior.mixedCosts?[primary,{key:groupKey+'-recommended',businessType:'twitter',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:'8.00',currency:'CNY'}]:
         behavior.unpricedVariant?[primary,{key:groupKey+'-unpriced',businessType:'stsy',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:null,currency:null}]:[primary];
-      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY',variants}]});
+      const newVariants=existing&&behavior.newRoute?Array.from({length:behavior.newRouteCount||1},(_,index)=>({
+        key:groupKey+'-new'+(index?'-'+index:''),businessType:'new-route',ispType:2,tag:'RECOMMENDED',
+        available_count:77,upstream_price:'42.00',currency:'CNY'
+      })):[];
+      return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY',variants,new_variants:newVariants,pricing:existing&&behavior.existingPricing?behavior.existingPricing:undefined}]});
     }
     if(req.url.endsWith('/client_menu')) return reply({id:2501,name:req.data.name,created:true});
     if(req.url.endsWith('/import')) return reply({items:[{product_id:7,action:'preserved'}]});
+    if(req.url.endsWith('/append')) {
+      if(behavior.appendFailure)throw {data:behavior.appendFailure};
+      return reply({items:[{key:req.data.selected[0].key,product_id:7,action:'routes_appended',appended:req.data.selected[0].variants.length,variant_count:2}]});
+    }
     throw new Error('unexpected route');
   }});
   vm.runInContext(source,context);
@@ -469,7 +477,7 @@ async function preview(p) {
   });
   await test('C42 catalog script uses a new cache key after removing legacy controls',async()=>{
     const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
-    assert.match(html,/catalog\.js\?v=20261124-price-filter-v1/);
+    assert.match(html,/catalog\.js\?v=20261124-manual-routes-v1/);
     assert.doesNotMatch(html,/catalog\.js\?v=20261118-line-pricing-v1/);
   });
   await test('C43 one unpriced route is skipped without aborting priced routes',async()=>{
@@ -479,6 +487,62 @@ async function preview(p) {
     assert.equal(p.get('import').disabled,false);
     assert.match(p.get('message').textContent,/已跳过 1 条缺少可信上游价格的线路/);
     assert.doesNotMatch(p.get('message').textContent,/价格格式异常/);
+  });
+  await test('C44 existing city exposes new routes separately and appends by stable key',async()=>{
+    const p=page('complete');p.behavior.newRoute=true;await preview(p);
+    assert.equal(p.get('rows').children.length,2);
+    const detail=p.get('rows').children[1];
+    const box=detail.children[0].children[0];
+    assert.match(box.children[0].textContent,/新增线路/);
+    assert.match(box.children[1].children[0].textContent,/原生.*可用 77/);
+    assert.match(box.children[1].children[1].textContent,/成本 CNY 42\.00.*售价 CNY 42\.00/);
+    await box.children[1].children[2].listeners.click();await flush();await flush();
+    const call=p.calls.find(c=>c.url.endsWith('/append'));
+    assert.equal(call.data.selected[0].key,'group-USACALLAX');
+    assert.equal(call.data.selected[0].variants[0],'group-USACALLAX-new');
+    assert.equal(detail.hidden,true);
+    assert.match(p.get('message').textContent,/已向商品 #7 添加 1 条新线路/);
+    assert.equal(p.calls.some(c=>c.url.endsWith('/import')),false);
+  });
+  await test('C45 append failure keeps the new route available for retry',async()=>{
+    const p=page('complete');p.behavior.newRoute=true;p.behavior.appendFailure={status:400,msg:'预览已过期，请重新查询'};
+    await preview(p);
+    const detail=p.get('rows').children[1],button=detail.children[0].children[0].children[1].children[2];
+    await button.listeners.click();await flush();
+    assert.equal(detail.hidden,false);
+    assert.match(p.get('message').textContent,/预览已过期/);
+    assert.equal(button.disabled,false);
+  });
+  await test('C46 manual detection only runs on click and hides unrelated catalog rows',async()=>{
+    const p=page('complete');p.behavior.newRoute=true;await flush();
+    assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,0);
+    p.get('server').value='7';p.get('country').value='USA';p.get('city').value='USACALLAX';
+    p.get('isp').value='2';p.get('tag').value='NONE';
+    await p.get('detect-new').listeners.click();await flush();
+    assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,1);
+    assert.match(p.get('message').textContent,/检测完成.*1 个已导入商品.*1 条新增线路/);
+    assert.equal(p.get('import').disabled,true);
+    assert.equal(p.get('select-all').disabled,true);
+  });
+  await test('C47 manual detection with no new routes reports an empty result',async()=>{
+    const p=page('complete');await flush();
+    p.get('server').value='7';p.get('country').value='USA';p.get('city').value='USACALLAX';
+    p.get('isp').value='2';p.get('tag').value='NONE';
+    await p.get('detect-new').listeners.click();await flush();
+    assert.equal(p.get('rows').children.length,0);
+    assert.match(p.get('message').textContent,/未发现新增线路/);
+  });
+  await test('C48 all eligible new routes can be added in one manual action',async()=>{
+    const p=page('complete');await flush();p.behavior.newRoute=true;p.behavior.newRouteCount=2;
+    p.get('server').value='7';p.get('country').value='USA';p.get('city').value='USACALLAX';
+    p.get('isp').value='2';p.get('tag').value='NONE';
+    await p.get('detect-new').listeners.click();await flush();
+    const detail=p.get('rows').children[1],box=detail.children[0].children[0];
+    const actions=box.children.find(child=>child.className==='ipipd-new-routes-actions');
+    assert.ok(actions);
+    await actions.children[0].listeners.click();await flush();await flush();
+    const call=p.calls.find(c=>c.url.endsWith('/append'));
+    assert.equal(call.data.selected[0].variants.length,2);
   });
   console.log('CATALOG UI RESULT passed='+passed+' failed=0');
 })().catch(e=>{console.error(e);process.exitCode=1;});

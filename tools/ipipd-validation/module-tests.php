@@ -62,6 +62,15 @@ class MemoryRepository implements CatalogRepository
         unset($this->mappings[$sourceKey]);
         $this->mappings[$mapping['resource_key']]=$mapping;
     }
+    public function appendMapping($key,$productId,array $resource,array $prices,$availableCount)
+    {
+        if(!isset($this->mappings[$key])||(int)$this->mappings[$key]['product_id']!==(int)$productId) {
+            throw new \DomainException('mapping changed');
+        }
+        $this->mappings[$key]['resource']=$resource;
+        $this->mappings[$key]['prices']=$prices;
+        $this->mappings[$key]['available_count']=$availableCount;
+    }
     public function completePreview($hash,array $result) { $this->previews[$hash]['result']=$result; }
 }
 function eq($actual,$expected,$message='') {
@@ -91,7 +100,7 @@ class LineFixtureClient extends ApiClient
         return ['current'=>0,'size'=>100,'total'=>count($this->lineData),'records'=>$this->lineData];
     }
 }
-function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY')
+function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY',$sharedRepo=null)
 {
     $clock=(object)['now'=>1700000000]; $calls=(object)['items'=>[],'lines'=>[]]; $data=$data ?? rows();
     $api=new ApiClient('https://api-sandbox.ipipd.com','fixture-app','fixture-secret',function ($url,$headers) use ($calls,$data) {
@@ -108,7 +117,9 @@ function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY'
                 $line=['id'=>'line-'.$row['cityCode'],'countryCode'=>$row['countryCode'],'cityCode'=>$row['cityCode'],
                     'businessTypeCode'=>$row['businessType'],'ispType'=>(int)$query['ispType'],'tag'=>$query['tag'],
                     'quantity'=>(int)$row['availableCount'],'active'=>true];
-                $price=is_array($linePrice) ? ($linePrice[$row['cityCode']] ?? null) : $linePrice;
+                $price=is_array($linePrice)
+                    ? ($linePrice[$row['businessType']] ?? $linePrice[$row['cityCode']] ?? null)
+                    : $linePrice;
                 if($price!==null)$line['price']=$price;
                 if($lineCurrency!==null)$line['currency']=$lineCurrency;
                 $records[]=$line;
@@ -116,7 +127,7 @@ function fixture($data=null,$admin=1,$server=5,$linePrice=35,$lineCurrency='CNY'
             $calls->lines[]=$query;
             return reply(['current'=>(int)$query['current'],'size'=>(int)$query['size'],'total'=>count($records),'records'=>$records]);
         });
-    $repo=new MemoryRepository();
+    $repo=$sharedRepo ?: new MemoryRepository();
     $service=new CatalogService($api,$repo,$server,$admin,function () use ($clock) { return $clock->now; });
     return [$service,$repo,$api,$clock,$calls];
 }
@@ -479,6 +490,109 @@ function run($test)
         eq(count($again['rows'][0]['variants']),1);
         eq($again['rows'][0]['variants'][0]['businessType'],'RESIDENTIAL');
         eq($again['rows'][0]['variants'][0]['upstream_price'],'35.00');
+        eq($again['rows'][0]['new_variants'][0]['businessType'],'RECOMMENDED');
+        eq($again['rows'][0]['new_variants'][0]['upstream_price'],'35.00');
+    });
+    $test('M50: existing city exposes later upstream routes separately without changing bound routes',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo)=fixture($r);$first=$service->preview(query());
+        $service->import($first['preview_token'],2,selection($first));
+        $resource=$repo->mappings[$first['rows'][0]['key']]['resource'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$first['rows'][0]['key']]['resource']=$resource;
+        $again=$service->preview(query());
+        eq(count($again['rows'][0]['variants']),1);
+        eq($again['rows'][0]['variants'][0]['businessType'],'RESIDENTIAL');
+        eq(count($again['rows'][0]['new_variants']),1);
+        eq($again['rows'][0]['new_variants'][0]['businessType'],'RECOMMENDED');
+        eq($again['rows'][0]['new_variants'][0]['upstream_price'],'35.00');
+    });
+    $test('M51: append adds a reviewed route, keeps existing cost and applies the original profit rule',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo)=fixture($r);$first=$service->preview(query());$s=selection($first);
+        $s[0]['pricing_mode']='profit_percent';$s[0]['pricing_value']='20';
+        $service->import($first['preview_token'],2,$s);$key=$first['rows'][0]['key'];
+        $resource=$repo->mappings[$key]['resource'];
+        $existingKey=$resource['variants'][0]['key'];$existingCost=$resource['variants'][0]['upstream_cost'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$key]['resource']=$resource;
+        $again=$service->preview(query());$new=$again['rows'][0]['new_variants'][0];
+        $result=$service->append($again['preview_token'],[['key'=>$key,'variants'=>[$new['key']]]]);
+        eq($result['items'][0]['action'],'routes_appended');eq($result['items'][0]['appended'],1);
+        $saved=$repo->mappings[$key]['resource'];eq(count($saved['variants']),2);
+        eq($saved['variants'][0]['key'],$existingKey);eq($saved['variants'][0]['upstream_cost'],$existingCost);
+        eq($saved['variants'][0]['sale_price'],'42.00');eq($saved['variants'][1]['sale_price'],'42.00');
+        eq($saved['pricing']['mode'],'profit_percent');eq($saved['pricing']['value'],'20.00');
+    });
+    $test('M52: fixed-price append rejects a new route whose cost exceeds the current product price',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo)=fixture($r);$first=$service->preview(query());$s=selection($first);
+        $s[0]['pricing_mode']='fixed';$s[0]['pricing_value']='40.00';
+        $service->import($first['preview_token'],2,$s);$key=$first['rows'][0]['key'];
+        $resource=$repo->mappings[$key]['resource'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$key]['resource']=$resource;
+        $again=$service->preview(query());
+        $previewHash=hash('sha256',$again['preview_token']);
+        $repo->previews[$previewHash]['payload']['rows'][0]['new_variants'][0]['upstream_price']='60.00';
+        $before=$repo->mappings[$key];
+        rejects(function()use($service,$again,$key){
+            $new=$again['rows'][0]['new_variants'][0];
+            $service->append($again['preview_token'],[['key'=>$key,'variants'=>[$new['key']]]]);
+        });
+        eq($repo->mappings[$key],$before);
+    });
+    $test('M53: fabricated, expired and foreign append requests fail without mutation',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo,$api,$clock)=fixture($r);$first=$service->preview(query());
+        $service->import($first['preview_token'],2,selection($first));$key=$first['rows'][0]['key'];
+        $resource=$repo->mappings[$key]['resource'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$key]['resource']=$resource;
+        $again=$service->preview(query());$new=$again['rows'][0]['new_variants'][0];
+        rejects(function()use($service,$again,$key){$service->append($again['preview_token'],[['key'=>$key,'variants'=>[str_repeat('f',64)]]]);});
+        $other=new CatalogService($api,$repo,5,2);
+        rejects(function()use($other,$again,$key,$new){$other->append($again['preview_token'],[['key'=>$key,'variants'=>[$new['key']]]]);});
+        $clock->now+=601;
+        rejects(function()use($service,$again,$key,$new){$service->append($again['preview_token'],[['key'=>$key,'variants'=>[$new['key']]]]);});
+        eq(count($repo->mappings[$key]['resource']['variants']),1);
+    });
+    $test('M54: repeated append intent replays without duplicating the route',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo)=fixture($r);$first=$service->preview(query());
+        $service->import($first['preview_token'],2,selection($first));$key=$first['rows'][0]['key'];
+        $resource=$repo->mappings[$key]['resource'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$key]['resource']=$resource;
+        $again=$service->preview(query());$new=$again['rows'][0]['new_variants'][0];
+        $selected=[['key'=>$key,'variants'=>[$new['key']]]];
+        $one=$service->append($again['preview_token'],$selected);$two=$service->append($again['preview_token'],$selected);
+        eq($two,$one);eq(count($repo->mappings[$key]['resource']['variants']),2);
+        $previewsAfter=count($repo->previews);$service->append($again['preview_token'],$selected);
+        eq(count($repo->previews),$previewsAfter);eq(count($repo->mappings[$key]['resource']['variants']),2);
+    });
+    $test('M55: a new existing-city route without a trustworthy price is omitted, not appended',function () {
+        $firstRows=rows();
+        list($service,$repo)=fixture($firstRows);$first=$service->preview(query());
+        $service->import($first['preview_token'],2,selection($first));
+        $laterRows=rows();$second=$laterRows[0];$second['businessType']='RECOMMENDED';$laterRows[]=$second;
+        list($later,$sameRepo)=fixture($laterRows,1,5,['RESIDENTIAL'=>'35.00','RECOMMENDED'=>null],'CNY',$repo);
+        eq($sameRepo,$repo);
+        $again=$later->preview(query());
+        eq($again['omitted_unpriced_variants'],1);
+        eq($again['rows'][0]['new_variants'],[]);
+        eq(count($again['rows'][0]['variants']),1);
+        eq(count($repo->mappings[$first['rows'][0]['key']]['resource']['variants']),1);
     });
     $test('M17: exact repeated submission returns recorded result',function () {
         list($service,$repo)=fixture(); $p=$service->preview(query()); $s=selection($p);

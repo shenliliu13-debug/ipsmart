@@ -1,7 +1,7 @@
 <?php
 namespace server\ipipd {
     class Ipipd {
-        public function metaData() { return ['version'=>'0.3.44']; }
+        public function metaData() { return ['version'=>'0.3.46']; }
     }
 }
 
@@ -39,7 +39,7 @@ namespace {
     };
     $serverPhp=function($version,$suffix=''){return "<?php\nnamespace server\\ipipd;\nclass Ipipd { public function metaData(){return ['version'=>'".$version."'];} }\n".$suffix;};
     $managerPhp=function($version,$suffix=''){return "<?php\nnamespace addon\\ipipd_manager;\nclass IpipdManager { public \$info=['version'=>'".$version."']; }\n".$suffix;};
-    $base=function($version='0.3.44',$serverSuffix='',$managerSuffix='') use($serverPhp,$managerPhp){
+    $base=function($version='0.3.46',$serverSuffix='',$managerSuffix='') use($serverPhp,$managerPhp){
         return [
             'public/plugins/server/ipipd/Ipipd.php'=>$serverPhp($version,$serverSuffix),
             'public/plugins/server/ipipd/route.php'=>"<?php\n// route\n",
@@ -78,11 +78,11 @@ namespace {
         ] as $relative=>$contents)$write($relative,$contents);
 
         $test('M01: same-version ZIP performs a backed-up repair and leaves site data untouched',function() use($base,$zip,$workspace){
-            $result=UpdateService::installUploadedPackage($zip('ipipd-0.3.44.zip',$base('0.3.44')),'ipipd-0.3.44.zip');
-            if($result['version']!=='0.3.44'||$result['same_version']!==true)throw new \RuntimeException('repair result mismatch');
+            $result=UpdateService::installUploadedPackage($zip('ipipd-0.3.46.zip',$base('0.3.46')),'ipipd-0.3.46.zip');
+            if($result['version']!=='0.3.46'||$result['same_version']!==true)throw new \RuntimeException('repair result mismatch');
             $server=file_get_contents($workspace.'/public/plugins/server/ipipd/marker.txt');
             $manager=file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt');
-            if($server!=='server-0.3.44'||$manager!=='manager-0.3.44')throw new \RuntimeException('module files were not replaced');
+            if($server!=='server-0.3.46'||$manager!=='manager-0.3.46')throw new \RuntimeException('module files were not replaced');
             if(file_get_contents($workspace.'/public/site-data.txt')!=='must-stay')throw new \RuntimeException('site data changed');
             $backupPath=$workspace.DIRECTORY_SEPARATOR.ltrim(str_replace('/',DIRECTORY_SEPARATOR,$result['backup']),'\\/').DIRECTORY_SEPARATOR.'ipipd'.DIRECTORY_SEPARATOR.'marker.txt';
             if(!is_file($backupPath))throw new \RuntimeException('backup missing: '.$backupPath);
@@ -98,17 +98,17 @@ namespace {
         $test('M04: missing module file is rejected before replacing live files',function() use($base,$zip,$expectFailure,$workspace){
             $entries=$base();unset($entries['public/plugins/addon/ipipd_manager/IpipdManager.php']);
             $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('missing.zip',$entries),'missing.zip');},'结构不完整');
-            if(file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt')!=='manager-0.3.44')throw new \RuntimeException('live files changed after rejection');
+            if(file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt')!=='manager-0.3.46')throw new \RuntimeException('live files changed after rejection');
         });
         $test('M05: unequal versions in the two module directories are rejected',function() use($base,$zip,$expectFailure){
-            $entries=$base();$entries['public/plugins/addon/ipipd_manager/IpipdManager.php']="<"."?php\nnamespace addon\\ipipd_manager;class IpipdManager{public \$info=['version'=>'0.3.45'];}";
+            $entries=$base();$entries['public/plugins/addon/ipipd_manager/IpipdManager.php']="<"."?php\nnamespace addon\\ipipd_manager;class IpipdManager{public \$info=['version'=>'0.3.47'];}";
             $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('versions.zip',$entries),'versions.zip');},'版本号不一致');
         });
         $test('M06: downgrade is rejected',function() use($base,$zip,$expectFailure){
             $expectFailure(function()use($base,$zip){UpdateService::installUploadedPackage($zip('older.zip',$base('0.3.39')),'older.zip');},'不能降级');
         });
         $test('M07: invalid PHP syntax is rejected by in-process parse validation',function() use($base,$zip,$expectFailure){
-            $entries=$base('0.3.44','function broken( {');
+            $entries=$base('0.3.46','function broken( {');
             $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('syntax.zip',$entries),'syntax.zip');},'PHP 文件语法检查失败');
         });
         $test('M08: non-ZIP upload is rejected by filename',function() use($workspace,$expectFailure){
@@ -118,8 +118,8 @@ namespace {
         $test('M09: current module files survive every failed package check',function() use($workspace,$base,$zip,$expectFailure){
             $entries=$base();$entries['public/plugins/server/ipipd/Ipipd.php']="<?php\n// no version";
             $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('noversion.zip',$entries),'noversion.zip');},'无法读取安装包版本');
-            if(file_get_contents($workspace.'/public/plugins/server/ipipd/marker.txt')!=='server-0.3.44')throw new \RuntimeException('server files changed');
-            if(file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt')!=='manager-0.3.44')throw new \RuntimeException('manager files changed');
+            if(file_get_contents($workspace.'/public/plugins/server/ipipd/marker.txt')!=='server-0.3.46')throw new \RuntimeException('server files changed');
+            if(file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt')!=='manager-0.3.46')throw new \RuntimeException('manager files changed');
         });
     } finally {
         $remove($workspace.DIRECTORY_SEPARATOR);

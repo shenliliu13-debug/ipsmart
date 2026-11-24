@@ -121,6 +121,19 @@ class ThinkCatalogRepository implements CatalogRepository
             ]);
         if($changed!==1)throw new \DomainException('旧商品映射已变化，请重新查询后再迁移');
     }
+    public function appendMapping($key,$productId,array $resource,array $prices,$availableCount)
+    {
+        if(!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)||(int)$productId<=0) {
+            throw new \DomainException('追加线路映射参数无效');
+        }
+        $changed=Db::name('module_ipipd_product')->where('resource_key',$key)
+            ->where('product_id',(int)$productId)->update([
+                'resource'=>json_encode($resource),
+                'prices'=>json_encode($prices),
+                'available_count'=>(int)$availableCount,
+            ]);
+        if($changed!==1)throw new \DomainException('已有商品映射已变化，请重新查询后再追加');
+    }
     public function completePreview($hash,array $result)
     {
         Db::name('module_ipipd_preview')->where('token_hash',$hash)->update(['result'=>json_encode($result)]);

@@ -97,4 +97,16 @@ class CatalogController extends BaseController
             return $service->import($token,(int)$group,$selected,($menu===null || $menu==='')?0:(int)$menu);
         });
     }
+    public function append()
+    {
+        return $this->respond(function () {
+            $id=$this->serverId();
+            $service=new CatalogService(ServerProvider::client($id),new ThinkCatalogRepository(),$id,get_admin_id());
+            $selected=$this->request->param('selected');
+            if(!is_array($selected)||!$selected)throw new \InvalidArgumentException('请选择要追加的新增线路');
+            $tokens=$this->request->param('preview_tokens');
+            $token=$tokens===null ? $this->request->param('preview_token') : $service->mergePreviews($tokens);
+            return $service->append($token,$selected);
+        });
+    }
 }

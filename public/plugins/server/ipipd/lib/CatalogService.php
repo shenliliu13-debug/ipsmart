@@ -36,10 +36,10 @@ class CatalogService
             $row['existing_product_name']=$existing ? ($existing['product_name'] ?? null) : null;
             if ($existing&&empty($row['legacy_migration'])) {
                 $this->hydrateExistingGroup($row,$existing);
-                // New upstream routes are not part of an already imported
-                // product until they have a stored, reviewed cost. Do not send
-                // those unbound routes to the browser as unpriced variants.
-                if(!$row['variants'])unset($rows[$rowIndex]);
+                // New upstream routes stay separate from the bound routes. The
+                // operator must explicitly approve each append, so customer
+                // options and existing route prices cannot change implicitly.
+                if(!$row['variants']&&!$row['new_variants'])unset($rows[$rowIndex]);
             }
         }
         unset($row);
@@ -58,14 +58,17 @@ class CatalogService
     /**
      * Capture the documented line price in the server-held preview. The
      * browser never supplies this value and later imports cannot alter it.
-     * Existing products are skipped because their operator-set price must win.
+     * Existing bound routes keep their stored costs. Only newly detected
+     * routes are priced here, and they remain separate until explicitly added.
      */
     private function attachUpstreamPrices(array $query,array $rows)
     {
         $needed=[];$wanted=[];$omitted=0;
         foreach($rows as $row) {
-            if(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration']))continue;
-            foreach($row['variants'] as $variant) {
+            $variants=(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration']))
+                ? $row['new_variants']
+                : $row['variants'];
+            foreach($variants as $variant) {
                 $needed[$variant['businessType']]=true;
                 $wanted[$variant['key']]=true;
             }
@@ -117,7 +120,23 @@ class CatalogService
             } while($seen<$total);
         }
         foreach($rows as $rowIndex=>&$row) {
-            if(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration']))continue;
+            if(($row['existing_product_id'] ?? null)!==null&&empty($row['legacy_migration'])) {
+                $currency=null;$kept=[];
+                foreach($row['new_variants'] as $variant) {
+                    $key=$variant['key'];
+                    if(!isset($prices[$key],$currencies[$key])) {
+                        $omitted++;
+                        continue;
+                    }
+                    if($currency!==null&&$currency!==$currencies[$key])throw new \DomainException('同一商品组的线路币种不一致，未生成预览');
+                    $currency=$currencies[$key];
+                    $variant['upstream_price']=$prices[$key];
+                    $variant['currency']=$currency;
+                    $kept[]=$variant;
+                }
+                $row['new_variants']=$kept;
+                continue;
+            }
             $currency=null;
             $kept=[];
             foreach($row['variants'] as &$variant) {
@@ -164,6 +183,7 @@ class CatalogService
                     'upstream_price'=>null,
                     'currency'=>null,
                     'variants'=>[],
+                    'new_variants'=>[],
                 ];
             }
             if($groups[$groupKey]['resource']['countryCode']!==$resource['countryCode'] ||
@@ -200,8 +220,8 @@ class CatalogService
             }
         }
         $group['available_count']=$stock;
-        if($cost!==null)$group['upstream_price']=$cost;
-        if($currency!==null)$group['currency']=$currency;
+        $group['upstream_price']=$cost;
+        $group['currency']=$currency;
     }
 
     private function hydrateExistingGroup(array &$group,array $mapping)
@@ -211,17 +231,34 @@ class CatalogService
         if(!is_array($resource))throw new \DomainException('已有商品组映射无效');
         $stored=[];
         foreach(ProductGroup::variants($resource) as $variant)$stored[$variant['key']]=$variant;
-        $kept=[];
+        $kept=[];$new=[];
         foreach($group['variants'] as &$variant) {
-            if(!isset($stored[$variant['key']]))continue;
+            if(!isset($stored[$variant['key']])) {
+                $new[]=$variant;
+                continue;
+            }
             $variant['upstream_price']=$stored[$variant['key']]['upstream_cost'];
             $variant['available_count']=$stored[$variant['key']]['available_count'];
             $kept[]=$variant;
         }
         unset($variant);
         $group['variants']=$kept;
-        if(isset($resource['pricing'])&&is_array($resource['pricing']))$group['pricing']=$resource['pricing'];
+        $group['new_variants']=$new;
+        if(isset($resource['pricing'])&&is_array($resource['pricing'])) {
+            $group['pricing']=$resource['pricing'];
+            if(($group['pricing']['mode']??null)==='fixed') {
+                try {
+                    $group['pricing']['current_product_price']=CatalogRules::salePrice($mapping['product_price']??null);
+                } catch (\DomainException $e) {
+                    // The preview can still show existing routes; the append
+                    // endpoint will require a readable native price when used.
+                }
+            }
+        }
         $this->summarizeGroup($group);
+        if(!$group['variants']&&$group['new_variants']) {
+            foreach($group['new_variants'] as $variant)$group['available_count']=max($group['available_count'],(int)$variant['available_count']);
+        }
     }
     /** Combine only server-held snapshots; never accept browser-supplied stock or identities. */
     public function mergePreviews($tokens)
@@ -263,10 +300,14 @@ class CatalogService
             throw new \DomainException('预览商品组格式异常，请重新查询');
         }
         $incomingVariants=$row['variants'];
+        $incomingNew=$row['new_variants'] ?? [];
+        if(!is_array($incomingNew))throw new \DomainException('新增线路预览格式异常，请重新查询');
         if(!isset($groups[$key])) {
             $row['variants']=[];
+            $row['new_variants']=[];
             $groups[$key]=$row;
             $incoming=[];
+            $incomingNewKeys=[];
         } else {
             if(($groups[$key]['resource']['countryCode']??null)!==($row['resource']['countryCode']??null) ||
                 ($groups[$key]['resource']['cityCode']??null)!==($row['resource']['cityCode']??null)) {
@@ -287,16 +328,170 @@ class CatalogService
             }
             $incoming=[];
             foreach($groups[$key]['variants'] as $variant)$incoming[$variant['key']]=true;
+            $incomingNewKeys=[];
+            foreach($groups[$key]['new_variants'] as $variant)$incomingNewKeys[$variant['key']]=true;
         }
         foreach($incomingVariants as $variant) {
             $variantKey=$variant['key'] ?? null;
             if(!is_string($variantKey)||!preg_match('/^[a-f0-9]{64}$/D',$variantKey))throw new \DomainException('预览线路标识异常，请重新查询');
-            if(isset($incoming[$variantKey]))throw new \DomainException('合并预览存在重复线路，请重新查询');
+            if(isset($incoming[$variantKey])||isset($incomingNewKeys[$variantKey]))throw new \DomainException('合并预览存在重复线路，请重新查询');
             $incoming[$variantKey]=true;
             $groups[$key]['variants'][]=$variant;
         }
+        foreach($incomingNew as $variant) {
+            $variantKey=$variant['key'] ?? null;
+            if(!is_string($variantKey)||!preg_match('/^[a-f0-9]{64}$/D',$variantKey))throw new \DomainException('新增线路标识异常，请重新查询');
+            if(isset($incoming[$variantKey])||isset($incomingNewKeys[$variantKey]))throw new \DomainException('合并预览存在重复线路，请重新查询');
+            $incomingNewKeys[$variantKey]=true;
+            $groups[$key]['new_variants'][]=$variant;
+        }
         $this->summarizeGroup($groups[$key]);
         return $groups;
+    }
+    /**
+     * Append explicitly selected new routes to an existing city product. The
+     * preview is the server-side authority for route identity, cost and stock;
+     * the browser only submits stable keys.
+     */
+    public function append($token,array $selected)
+    {
+        if(!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token)||!$selected||count($selected)>100) {
+            throw new \InvalidArgumentException('请选择 1–100 条新增线路');
+        }
+        $selection=[];$routeCount=0;
+        foreach($selected as $item) {
+            if(!is_array($item)||!is_string($item['key']??null)||
+                !preg_match('/^[a-f0-9]{64}$/D',$item['key'])||isset($selection[$item['key']])||
+                !isset($item['variants'])||!is_array($item['variants'])||!$item['variants']) {
+                throw new \InvalidArgumentException('新增线路选择格式错误');
+            }
+            $keys=[];
+            foreach($item['variants'] as $variantKey) {
+                if(!is_string($variantKey)||!preg_match('/^[a-f0-9]{64}$/D',$variantKey)||isset($keys[$variantKey])) {
+                    throw new \InvalidArgumentException('新增线路标识重复或格式错误');
+                }
+                $keys[$variantKey]=true;$routeCount++;
+            }
+            if($routeCount>100)throw new \InvalidArgumentException('每批最多追加 100 条线路');
+            ksort($keys);
+            $selection[$item['key']]=array_keys($keys);
+        }
+        ksort($selection);
+        $sourceHash=hash('sha256',$token);
+        $intent=hash('sha256',json_encode($selection));
+        // A separate immutable operation record makes retries idempotent while
+        // still allowing several different append operations from one preview.
+        $operationHash=hash('sha256','ipipd-append-v1:'.$sourceHash.':'.$intent);
+        return $this->repo->transaction(function()use($operationHash,$sourceHash,$selection,$intent) {
+            $recorded=$this->repo->lockPreview($operationHash);
+            if($recorded) {
+                $data=$recorded['payload'];
+                if(($data['server_id']??null)!==$this->serverId||($data['admin_id']??null)!==$this->adminId||
+                    ($data['fingerprint']??null)!==$this->api->fingerprint()||($data['source_hash']??null)!==$sourceHash) {
+                    throw new \DomainException('追加线路记录归属异常');
+                }
+                if($recorded['result']===null)throw new \DomainException('追加线路尚未完成，请稍后重新查询');
+                return $recorded['result']['data'];
+            }
+            $preview=$this->repo->lockPreview($sourceHash);
+            if(!$preview)throw new \DomainException('预览不存在，请重新查询');
+            $data=$preview['payload'];
+            if($data['server_id']!==$this->serverId||$data['admin_id']!==$this->adminId||
+                $data['fingerprint']!==$this->api->fingerprint()) {
+                throw new \DomainException('预览与当前管理员或接口身份不一致');
+            }
+            if($preview['expires_at']<=call_user_func($this->clock)) {
+                throw new \DomainException('预览已过期，请重新查询库存');
+            }
+            $this->repo->lockSource($this->serverId,$data['fingerprint']);
+            $rows=array_column($data['rows'],null,'key');$result=[];
+            foreach($selection as $groupKey=>$variantKeys) {
+                if(!isset($rows[$groupKey]))throw new \DomainException('所选商品组不属于本次预览');
+                $row=$rows[$groupKey];
+                $productId=(int)($row['existing_product_id']??0);
+                if($productId<=0||!empty($row['legacy_migration'])) {
+                    throw new \DomainException('所选商品组尚未转换为城市商品，不能追加线路');
+                }
+                $mapping=$this->repo->findMapping($groupKey);
+                if(!$mapping||(int)$mapping['product_id']!==$productId) {
+                    throw new \DomainException('已有商品映射已变化，请重新查询');
+                }
+                $resource=$mapping['resource']??null;
+                if(is_string($resource))$resource=json_decode($resource,true);
+                if(!is_array($resource)||!ProductGroup::isGrouped($resource)) {
+                    throw new \DomainException('已有商品不是城市线路商品组，不能追加线路');
+                }
+                $existingVariants=ProductGroup::variants($resource);$existingKeys=[];
+                foreach($existingVariants as $variant)$existingKeys[$variant['key']]=true;
+                $newVariants=[];$currency=null;
+                foreach($row['new_variants']??[] as $variant) {
+                    if(is_array($variant)&&isset($variant['key']))$newVariants[$variant['key']]=$variant;
+                }
+                $added=[];
+                foreach($variantKeys as $variantKey) {
+                    if(isset($existingKeys[$variantKey]))throw new \DomainException('所选线路已经存在，请重新查询后再追加');
+                    if(!isset($newVariants[$variantKey]))throw new \DomainException('所选线路不是本次预览中的新增线路');
+                    $variant=$newVariants[$variantKey];
+                    if(!isset($variant['businessType'],$variant['ispType'],$variant['tag'],$variant['upstream_price'],$variant['currency'])) {
+                        throw new \DomainException('新增线路缺少可信价格，不能追加');
+                    }
+                    $variantCurrency=CatalogRules::currency($variant['currency']);
+                    if($currency!==null&&$currency!==$variantCurrency)throw new \DomainException('同一商品组的线路币种不一致，未追加');
+                    $currency=$variantCurrency;
+                    $added[]=[
+                        'key'=>$variantKey,
+                        'businessType'=>CatalogRules::code((string)$variant['businessType']),
+                        'ispType'=>(int)$variant['ispType'],
+                        'tag'=>CatalogRules::code((string)$variant['tag']),
+                        'upstream_cost'=>CatalogRules::upstreamPrice($variant['upstream_price']),
+                        'available_count'=>(int)$variant['available_count'],
+                    ];
+                }
+                $pricing=$resource['pricing']??null;
+                if(!is_array($pricing)||!in_array($pricing['mode']??null,['profit_percent','fixed'],true)) {
+                    throw new \DomainException('已有商品缺少计价规则，请重新导入后再追加');
+                }
+                $merged=array_merge($existingVariants,$added);
+                if($pricing['mode']==='fixed') {
+                    $fixed=CatalogRules::salePrice($mapping['product_price']??null);
+                    $recalculated=ProductGroup::price('fixed',$fixed,$merged);
+                } else {
+                    $recalculated=ProductGroup::price('profit_percent',$pricing['value']??null,$merged);
+                }
+                foreach($merged as &$variant) {
+                    if(!isset($recalculated['variant_prices'][$variant['key']])) {
+                        throw new \DomainException('商品线路售价计算不完整，未追加');
+                    }
+                    $variant['sale_price']=$recalculated['variant_prices'][$variant['key']];
+                }
+                unset($variant);
+                $resource['variants']=$merged;
+                $resource['pricing']=$recalculated;
+                $available=0;
+                foreach($merged as $variant)$available=max($available,(int)$variant['available_count']);
+                $prices=[30=>$recalculated['cost_basis']];
+                $this->repo->appendMapping($groupKey,$productId,$resource,$prices,$available);
+                $result[]=[
+                    'key'=>$groupKey,
+                    'product_id'=>$productId,
+                    'action'=>'routes_appended',
+                    'appended'=>count($added),
+                    'variant_count'=>count($merged),
+                    'price'=>$recalculated['sale_price'],
+                    'upstream_price'=>$recalculated['cost_basis'],
+                    'currency'=>$currency,
+                ];
+            }
+            $result=['items'=>$result];
+            $this->repo->savePreview($operationHash,[
+                'server_id'=>$this->serverId,
+                'admin_id'=>$this->adminId,
+                'fingerprint'=>$this->api->fingerprint(),
+                'source_hash'=>$sourceHash,
+            ],call_user_func($this->clock)+86400);
+            $this->repo->completePreview($operationHash,['intent'=>$intent,'data'=>$result]);
+            return $result;
+        });
     }
     public function import($token, $groupId, array $selected, $menuId=0)
     {
