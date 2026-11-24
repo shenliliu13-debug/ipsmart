@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261121-stacked-layout" />
+<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261124-route-sync-v1" />
 <div id="content">
   <div id="ipipd-manager">
     <header class="ipipd-manager-header">
@@ -38,6 +38,44 @@
     </div>
     {include file="../public/plugins/server/ipipd/template/admin/catalog.html" /}
     {include file="../public/plugins/server/ipipd/template/admin/expiry.html" /}
+
+    <section id="ipipd-route-sync" class="ipipd-card ipipd-route-sync-card" aria-labelledby="ipipd-route-sync-title">
+      <div class="ipipd-card-heading">
+        <div>
+          <h2 id="ipipd-route-sync-title">定时检测新增线路</h2>
+        </div>
+        <span id="ipipd-route-sync-state" class="ipipd-route-sync-state is-loading">读取中</span>
+      </div>
+      <p id="ipipd-route-sync-message" class="ipipd-route-sync-message" role="status" aria-live="polite">正在读取定时任务状态…</p>
+      <div class="ipipd-route-sync-metrics" aria-label="最近一次定时任务结果">
+        <div><span>上次执行</span><strong id="ipipd-route-sync-last">尚未执行</strong></div>
+        <div><span>下次计划</span><strong id="ipipd-route-sync-next">每周日 03:00</strong></div>
+        <div><span>新增线路</span><strong id="ipipd-route-sync-added">0</strong></div>
+        <div><span>待处理</span><strong id="ipipd-route-sync-pending">0</strong></div>
+        <div><span>检查商品</span><strong id="ipipd-route-sync-products">0</strong></div>
+      </div>
+      <div class="ipipd-route-sync-command">
+        <div>
+          <span>宝塔 Shell 脚本</span>
+          <small id="ipipd-route-sync-schedule">建议每周日 03:00 执行</small>
+        </div>
+        <code id="ipipd-route-sync-command">正在生成执行命令…</code>
+        <div class="ipipd-route-sync-actions">
+          <button id="ipipd-route-sync-copy" class="ipipd-button ipipd-button-primary" type="button" disabled>复制命令</button>
+          <button id="ipipd-route-sync-refresh" class="ipipd-button" type="button">刷新状态</button>
+        </div>
+      </div>
+      <details class="ipipd-route-sync-help">
+        <summary>宝塔计划任务怎么设置</summary>
+        <ol>
+          <li>宝塔面板 → 计划任务 → 添加任务。</li>
+          <li>任务类型选“Shell 脚本”，执行周期选“每周”，时间设为“周日 03:00”。</li>
+          <li>把上方完整命令粘贴到脚本内容，保存后点击“执行一次”验证。</li>
+          <li>回到这里点击“刷新状态”，应显示“正常”或“正常·无变化”。</li>
+        </ol>
+        <p id="ipipd-route-sync-proxy"></p>
+      </details>
+    </section>
 
     <section id="ipipd-updater" class="ipipd-card ipipd-update-card" aria-labelledby="ipipd-update-title">
       <div class="ipipd-card-heading">
@@ -174,5 +212,72 @@
       })
       .catch(function(e){packageStatus.textContent=e.message||'安装失败，当前版本未切换。';packageStatus.classList.add('is-error');packageButton.disabled=false;});
   });
+})();
+</script>
+<script>
+(function(){
+  var state=document.getElementById('ipipd-route-sync-state');
+  var message=document.getElementById('ipipd-route-sync-message');
+  var last=document.getElementById('ipipd-route-sync-last');
+  var next=document.getElementById('ipipd-route-sync-next');
+  var added=document.getElementById('ipipd-route-sync-added');
+  var pending=document.getElementById('ipipd-route-sync-pending');
+  var products=document.getElementById('ipipd-route-sync-products');
+  var schedule=document.getElementById('ipipd-route-sync-schedule');
+  var command=document.getElementById('ipipd-route-sync-command');
+  var copy=document.getElementById('ipipd-route-sync-copy');
+  var refresh=document.getElementById('ipipd-route-sync-refresh');
+  var proxy=document.getElementById('ipipd-route-sync-proxy');
+  var currentCommand='';
+  function fmt(timestamp){
+    var value=Number(timestamp||0);
+    if(!value)return '尚未执行';
+    try{return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value*1000));}
+    catch(error){return new Date(value*1000).toLocaleString();}
+  }
+  function load(){
+    refresh.disabled=true;refresh.textContent='刷新中…';
+    var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
+    var jwt=window.localStorage?window.localStorage.getItem('backJwt'):'';
+    if(jwt)headers.Authorization='Bearer '+jwt;
+    fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/route-sync/status',{headers:headers,credentials:'same-origin'})
+      .then(function(response){return response.json().catch(function(){return {status:response.status,msg:'后台响应无效'};});})
+      .then(function(response){
+        if(response.status!==200||!response.data)throw new Error(response.msg||'任务状态读取失败');
+        var data=response.data;
+        state.textContent=data.state_label||'状态未知';
+        state.className='ipipd-route-sync-state '+(data.healthy?'is-ready':data.state==='running'?'is-running':'is-error');
+        message.textContent=data.message||'';
+        last.textContent=fmt(data.last_finished_at||data.last_started_at);
+        next.textContent=fmt(data.next_schedule_at);
+        added.textContent=String(Number(data.added_count||0));
+        pending.textContent=String(Number(data.pending_count||0));
+        products.textContent=String(Number(data.scanned_product_count||0));
+        schedule.textContent=(data.initialized?'计划：':'首次运行后启用：')+(data.schedule_label||'每周日 03:00');
+        currentCommand=data.command||'';
+        command.textContent=currentCommand||'未生成执行命令';
+        copy.disabled=!currentCommand;
+        proxy.textContent=data.proxy_hint||'';
+      })
+      .catch(function(error){
+        state.textContent='读取失败';state.className='ipipd-route-sync-state is-error';
+        message.textContent=error.message||'任务状态读取失败';
+      })
+      .finally(function(){refresh.disabled=false;refresh.textContent='刷新状态';});
+  }
+  copy.addEventListener('click',function(){
+    if(!currentCommand)return;
+    var done=function(){copy.textContent='已复制';setTimeout(function(){copy.textContent='复制命令';},1400);};
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(currentCommand).then(done).catch(function(){message.textContent='复制失败，请手动选择命令文本。';});
+      return;
+    }
+    var area=document.createElement('textarea');area.value=currentCommand;area.style.position='fixed';area.style.opacity='0';
+    document.body.appendChild(area);area.select();
+    try{document.execCommand('copy');done();}catch(error){message.textContent='复制失败，请手动选择命令文本。';}
+    document.body.removeChild(area);
+  });
+  refresh.addEventListener('click',load);
+  load();
 })();
 </script>

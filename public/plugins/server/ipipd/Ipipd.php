@@ -7,8 +7,13 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.46']; }
-    public function afterCreateFirstServer() { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.47']; }
+    public function afterCreateFirstServer() {
+        Schema::install();
+        \server\ipipd\logic\PurchaseSchema::install();
+        \server\ipipd\logic\RenewalSchema::install();
+        \server\ipipd\logic\RouteSyncSchema::install();
+    }
     public function afterDeleteLastServer() { /* Preserve mappings and audit records. No DROP TABLE. */ }
     public function testConnect($params)
     {

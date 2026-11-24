@@ -40,7 +40,13 @@ class CatalogController extends BaseController
     }
     public function initializeSchema()
     {
-        return $this->respond(function () { Schema::install(); \server\ipipd\logic\PurchaseSchema::install(); \server\ipipd\logic\RenewalSchema::install(); return ['installed'=>true]; });
+        return $this->respond(function () {
+            Schema::install();
+            \server\ipipd\logic\PurchaseSchema::install();
+            \server\ipipd\logic\RenewalSchema::install();
+            \server\ipipd\logic\RouteSyncSchema::install();
+            return ['installed'=>true];
+        });
     }
     public function createClientMenu()
     {

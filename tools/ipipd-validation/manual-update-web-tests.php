@@ -25,19 +25,26 @@ function addTreeToZip($zip,$root,$relative){
         if(!$zip->addFile($path,$local))throw new RuntimeException('zip add failed');
     }
 }
-$zipPath=sys_get_temp_dir().DIRECTORY_SEPARATOR.'ipipd-manual-web-'.bin2hex(random_bytes(5)).'.zip';
+$providedPackage=getenv('IPIPD_TEST_PACKAGE_PATH');
+$useProvidedPackage=$providedPackage && is_file($providedPackage);
+$zipPath=$useProvidedPackage
+    ? realpath($providedPackage)
+    : sys_get_temp_dir().DIRECTORY_SEPARATOR.'ipipd-manual-web-'.bin2hex(random_bytes(5)).'.zip';
+$temporaryPackage=!$useProvidedPackage;
 try{
     $login=manualHttp('POST','/gkctlrjs/v1/login','',null,['name'=>'local_admin','password'=>'LocalOnly-Test-2026!','remember_password'=>0]);
     $jwt=(string)($login['json']['data']['jwt']??'');
     manualCheck('native administrator login',$jwt!=='');
     $versionResult=manualHttp('GET','/gkctlrjs/v1/ipipd/version',$jwt);
     $version=(string)($versionResult['json']['data']['version']??'');
-    manualCheck('manager version is v0.3.46 or newer',version_compare($version,'0.3.46','>='));
-    $zip=new ZipArchive();
-    if($zip->open($zipPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('zip open');
-    addTreeToZip($zip,$site,'public/plugins/server/ipipd');
-    addTreeToZip($zip,$site,'public/plugins/addon/ipipd_manager');
-    $zip->close();
+    manualCheck('manager version is v0.3.47 or newer',version_compare($version,'0.3.47','>='));
+    if($temporaryPackage){
+        $zip=new ZipArchive();
+        if($zip->open($zipPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('zip open');
+        addTreeToZip($zip,$site,'public/plugins/server/ipipd');
+        addTreeToZip($zip,$site,'public/plugins/addon/ipipd_manager');
+        $zip->close();
+    }
     $anonymous=manualHttp('POST','/gkctlrjs/v1/ipipd/update/upload','',['package'=>new CURLFile($zipPath,'application/zip','ipipd-'.$version.'.zip')]);
     manualCheck('anonymous ZIP upload is denied',in_array($anonymous['json']['status']??0,[401,403],true));
     $upload=manualHttp('POST','/gkctlrjs/v1/ipipd/update/upload',$jwt,['package'=>new CURLFile($zipPath,'application/zip','ipipd-'.$version.'.zip')]);
@@ -52,5 +59,5 @@ try{
     echo 'FAIL stage='.$stage.' class='.get_class($e).' message='.$e->getMessage().PHP_EOL;
     exit(1);
 }finally{
-    @unlink($zipPath);
+    if($temporaryPackage)@unlink($zipPath);
 }

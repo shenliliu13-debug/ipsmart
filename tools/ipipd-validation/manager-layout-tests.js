@@ -56,4 +56,14 @@ test('L06 redundant helper labels requested for removal stay absent',()=>{
   assert.equal(expiry.includes('<span class="ipipd-section-chip">只读检测</span>'),false);
 });
 
+test('L07 weekly line task card exposes status, counters, copyable command and Baota steps',()=>{
+  assert.match(html,/id="ipipd-route-sync"/);
+  assert.match(html,/id="ipipd-route-sync-state"/);
+  assert.match(html,/id="ipipd-route-sync-command"/);
+  assert.match(html,/id="ipipd-route-sync-next"/);
+  assert.match(html,/宝塔计划任务怎么设置/);
+  assert.match(html,/route-sync\/status/);
+  assert.match(css,/#ipipd-manager \.ipipd-route-sync-metrics/);
+});
+
 console.log('MANAGER LAYOUT RESULT passed='+passed+' failed=0');
