@@ -14,7 +14,7 @@ class CatalogService
     {
         $query=CatalogRules::query($query);
         $rows=$this->groupRows(CatalogRules::rows($this->serverId,$query,$this->api->available($query)));
-        foreach ($rows as &$row) {
+        foreach ($rows as $rowIndex => &$row) {
             $existing=$this->repo->findMapping($row['key']);
             $legacy=[];$legacyKeys=[];
             if (!$existing) {
@@ -34,7 +34,13 @@ class CatalogService
             }
             $row['existing_product_id']=$existing ? (int)$existing['product_id'] : null;
             $row['existing_product_name']=$existing ? ($existing['product_name'] ?? null) : null;
-            if ($existing&&empty($row['legacy_migration']))$this->hydrateExistingGroup($row,$existing);
+            if ($existing&&empty($row['legacy_migration'])) {
+                $this->hydrateExistingGroup($row,$existing);
+                // New upstream routes are not part of an already imported
+                // product until they have a stored, reviewed cost. Do not send
+                // those unbound routes to the browser as unpriced variants.
+                if(!$row['variants'])unset($rows[$rowIndex]);
+            }
         }
         unset($row);
         $priced=$this->attachUpstreamPrices($query,$rows);
@@ -205,12 +211,15 @@ class CatalogService
         if(!is_array($resource))throw new \DomainException('已有商品组映射无效');
         $stored=[];
         foreach(ProductGroup::variants($resource) as $variant)$stored[$variant['key']]=$variant;
+        $kept=[];
         foreach($group['variants'] as &$variant) {
             if(!isset($stored[$variant['key']]))continue;
             $variant['upstream_price']=$stored[$variant['key']]['upstream_cost'];
             $variant['available_count']=$stored[$variant['key']]['available_count'];
+            $kept[]=$variant;
         }
         unset($variant);
+        $group['variants']=$kept;
         if(isset($resource['pricing'])&&is_array($resource['pricing']))$group['pricing']=$resource['pricing'];
         $this->summarizeGroup($group);
     }

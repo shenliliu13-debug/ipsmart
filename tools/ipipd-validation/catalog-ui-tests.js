@@ -44,7 +44,8 @@ function page(readyState, confirm = true, failQuery = 0) {
       const groupKey=behavior.key||'group-'+city;
       const existing=behavior.newResource || (behavior.existingOnlyOnTag && req.data.tag!==behavior.existingOnlyOnTag)?null:7;
       const primary={key:groupKey+'-'+req.data.ispType+'-'+(req.data.tag||'ALL'),businessType:req.data.businessType||'upstream-selected',ispType:Number(req.data.ispType),tag:req.data.tag,available_count:behavior.zero?0:999,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY'};
-      const variants=behavior.mixedCosts?[primary,{key:groupKey+'-recommended',businessType:'twitter',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:'8.00',currency:'CNY'}]:[primary];
+      const variants=behavior.mixedCosts?[primary,{key:groupKey+'-recommended',businessType:'twitter',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:'8.00',currency:'CNY'}]:
+        behavior.unpricedVariant?[primary,{key:groupKey+'-unpriced',businessType:'stsy',ispType:2,tag:'RECOMMENDED',available_count:1595,upstream_price:null,currency:null}]:[primary];
       return reply({preview_token:'token-'+queryCount,expires_at:Math.floor(Date.now()/1000)+(behavior.expired?-1:600),rows:behavior.empty||(behavior.usaOnly&&req.data.countryCode==='CAN')?[]:[{key:groupKey,name:'existing',city_name:city==='CANTOR'?'多伦多':'洛杉矶',existing_product_id:existing,legacy_migration:!!(existing&&behavior.existingOnlyOnTag),legacy_source_key:existing&&behavior.existingOnlyOnTag?groupKey+'-'+req.data.ispType+'-'+req.data.tag:'',resource:{countryCode:req.data.countryCode||'USA',cityCode:city},available_count:behavior.zero?0:999,active:behavior.inactive?false:true,upstream_price:behavior.mixedCosts?'10.00':'35.00',currency:'CNY',variants}]});
     }
     if(req.url.endsWith('/client_menu')) return reply({id:2501,name:req.data.name,created:true});
@@ -468,8 +469,16 @@ async function preview(p) {
   });
   await test('C42 catalog script uses a new cache key after removing legacy controls',async()=>{
     const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
-    assert.match(html,/catalog\.js\?v=20261121-cache-bust-v1/);
+    assert.match(html,/catalog\.js\?v=20261124-price-filter-v1/);
     assert.doesNotMatch(html,/catalog\.js\?v=20261118-line-pricing-v1/);
+  });
+  await test('C43 one unpriced route is skipped without aborting priced routes',async()=>{
+    const p=page('complete');p.behavior.unpricedVariant=true;await preview(p);
+    assert.equal(p.get('rows').children.length,1);
+    p.get('rows').children[0].children[0].children[0].listeners.change();
+    assert.equal(p.get('import').disabled,false);
+    assert.match(p.get('message').textContent,/已跳过 1 条缺少可信上游价格的线路/);
+    assert.doesNotMatch(p.get('message').textContent,/价格格式异常/);
   });
   console.log('CATALOG UI RESULT passed='+passed+' failed=0');
 })().catch(e=>{console.error(e);process.exitCode=1;});

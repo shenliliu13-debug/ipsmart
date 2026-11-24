@@ -464,6 +464,22 @@ function run($test)
         $result=$service->import($again['preview_token'],3,[['key'=>$again['rows'][0]['key'],'preserve'=>true]]);
         eq($result['items'][0]['action'],'preserved');eq($repo->products[100]['prices'],[30=>'99.00']);
     });
+    $test('M42A: existing product ignores new active variants without a stored route cost',function () {
+        $r=rows();$second=$r[0];$second['businessType']='RECOMMENDED';$r[]=$second;
+        list($service,$repo)=fixture($r);
+        $first=$service->preview(query());
+        $service->import($first['preview_token'],2,selection($first));
+        $resource=$repo->mappings[$first['rows'][0]['key']]['resource'];
+        $resource['variants']=array_values(array_filter($resource['variants'],function($variant){
+            return $variant['businessType']==='RESIDENTIAL';
+        }));
+        $repo->mappings[$first['rows'][0]['key']]['resource']=$resource;
+        $again=$service->preview(query());
+        eq(count($again['rows']),1);
+        eq(count($again['rows'][0]['variants']),1);
+        eq($again['rows'][0]['variants'][0]['businessType'],'RESIDENTIAL');
+        eq($again['rows'][0]['variants'][0]['upstream_price'],'35.00');
+    });
     $test('M17: exact repeated submission returns recorded result',function () {
         list($service,$repo)=fixture(); $p=$service->preview(query()); $s=selection($p);
         $first=$service->import($p['preview_token'],2,$s); eq($service->import($p['preview_token'],2,$s),$first); eq($repo->createCalls,1);

@@ -374,14 +374,22 @@
           group.expires_at = Math.min(group.expires_at, data.expires_at);
           for (const variant of variants) {
             if (seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
-            seen.add(variant.key); group.variants.push(variant);
+            seen.add(variant.key);
+            const rawCost = String(variant.upstream_price ?? '').trim();
+            const cost = Number(rawCost);
+            if (rawCost === '' || !Number.isFinite(cost) || cost <= 0) {
+              // A route without a trustworthy cost cannot be imported. Skip
+              // only that route and keep every other priced route usable.
+              omittedUnpriced++;
+              continue;
+            }
+            group.variants.push(variant);
             group.available_count = Math.max(group.available_count || 0, variant.available_count);
-            const cost = Number(variant.upstream_price);
-            if (!Number.isFinite(cost) || cost < 0) throw new Error('上游线路价格格式异常，已停止汇总');
             group.upstream_price = Math.max(Number(group.upstream_price) || 0, cost).toFixed(2);
             if (group.currency && variant.currency && group.currency !== variant.currency) throw new Error('同一商品组的线路币种不一致');
             group.currency = variant.currency || group.currency;
           }
+          if (!group.variants.length) collected.delete(row.key);
         }
         if (seen.size > 10000) throw new Error('线路超过本页安全上限，未完成查询，请缩小范围');
       }
