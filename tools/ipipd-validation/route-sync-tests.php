@@ -13,6 +13,7 @@ spl_autoload_register(function ($class) {
         if (is_file($path)) require $path;
     }
 });
+if (!defined('IDCSMART_ROOT')) define('IDCSMART_ROOT','/www/wwwroot/example-site/');
 
 class MemoryStatusRepository implements RouteSyncRepository
 {
@@ -161,6 +162,47 @@ $test('R08 command-line entry is CLI-only, locked and installs its status schema
     if (strpos($cli,"PHP_SAPI!=='cli'")===false) throw new \RuntimeException('missing CLI guard');
     if (strpos($cli,'LOCK_EX|LOCK_NB')===false) throw new \RuntimeException('missing process lock');
     if (strpos($cli,'RouteSyncSchema::install()')===false) throw new \RuntimeException('missing schema initialization');
+});
+
+$presenterStatus=function($row,$initialized=true) {
+    $class=new \ReflectionClass('server\\ipipd\\logic\\RouteSyncPresenter');
+    $method=$class->getMethod('payload');
+    $method->setAccessible(true);
+    return $method->invoke(null,$row,$initialized);
+};
+
+$test('R09 module presents one exact PHP command and a seven-day schedule',function () use ($presenterStatus) {
+    $result=$presenterStatus(null,true);
+    eq($result['interval_days'],7);
+    eq($result['next_schedule_at'],0);
+    eq(strpos($result['command'],'cd ')===false,true);
+    eq(strpos($result['command'],'php /www/wwwroot/example-site/')===0,true);
+    eq(strpos($result['command'],"'php'")===false,true);
+    if (strpos($result['command'],'/www/wwwroot/example-site/public/plugins/server/ipipd/cli/route_sync.php')===false ||
+        substr($result['command'],-4)!==' run') {
+        throw new \RuntimeException('module command does not contain the exact deployed script path');
+    }
+    if (strpos($result['schedule_label'],'每 7 天执行一次')===false) throw new \RuntimeException('seven-day schedule label missing');
+});
+
+$test('R10 a successful run older than eight days is reported as overdue',function () use ($presenterStatus) {
+    $now=time();
+    $result=$presenterStatus([
+        'state'=>'no_change',
+        'last_started_at'=>$now-9*86400,
+        'last_finished_at'=>$now-9*86400+5,
+        'last_success_at'=>$now-9*86400+5,
+        'run_count'=>4,
+        'added_count'=>0,
+        'pending_count'=>0,
+        'scanned_product_count'=>2,
+        'request_count'=>12,
+        'message'=>'本次检查 2 个商品组，新增 0 条线路。',
+    ]);
+    eq($result['state'],'overdue');
+    eq($result['state_label'],'异常·任务超期');
+    eq($result['healthy'],false);
+    if (strpos($result['message'],'超过 8 天')===false) throw new \RuntimeException('overdue explanation missing');
 });
 
 echo 'ROUTE SYNC RESULT passed='.$passed.' failed=0'."\n";

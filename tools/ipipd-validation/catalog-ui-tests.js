@@ -11,6 +11,7 @@ function page(readyState, confirm = true, failQuery = 0) {
     replaceChildren() { this.children=[]; }, setAttribute() {},
     scrollIntoView() { this.scrolledIntoView=true; }}; }
   const fields={}, calls=[], events={}, behavior={}, confirmations=[];
+  const timers=new Map(); let timerId=0;
   const root=node(); root.dataset.serverId='0';
   root.querySelector = selector => selector==='#ipipd-business'?null:(fields[selector] || (fields[selector]=node()));
   const document={readyState, getElementById:()=>root, createElement:node,
@@ -25,7 +26,12 @@ function page(readyState, confirm = true, failQuery = 0) {
     return {data:{status:200,data}};
   };
   let queryCount=0;
-  const context=vm.createContext({document,setTimeout:fn=>fn(),window:{confirm:message=>{confirmations.push(message);return confirm;},prompt:(message,value)=>{behavior.promptMessage=message;behavior.promptDefault=value;return behavior.promptValue===undefined?value:behavior.promptValue;},location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},Axios:async req=>{
+  const context=vm.createContext({
+    document,
+    setTimeout:(fn)=>{const id=++timerId;timers.set(id,fn);return id;},
+    clearTimeout:(id)=>{timers.delete(id);},
+    window:{confirm:message=>{confirmations.push(message);return confirm;},prompt:(message,value)=>{behavior.promptMessage=message;behavior.promptDefault=value;return behavior.promptValue===undefined?value:behavior.promptValue;},location:{pathname:'/test_admin/plugin/ipipd_manager/index.htm'}},
+    Axios:async req=>{
     calls.push(req);
     if(req.url.endsWith('/options')) return reply({currency_code:'CNY',servers:[{id:7,name:'sandbox',url:'https://api-sandbox.ipipd.com'}],groups:[],client_menus:[],mapped_products:[]});
     if(req.url.includes('/directory?')) {
@@ -59,9 +65,16 @@ function page(readyState, confirm = true, failQuery = 0) {
       return reply({items:[{key:req.data.selected[0].key,product_id:7,action:'routes_appended',appended:req.data.selected[0].variants.length,variant_count:2}]});
     }
     throw new Error('unexpected route');
-  }});
+    }
+  });
   vm.runInContext(source,context);
-  return {calls,events,document,root,behavior,confirmations,get:name=>root.querySelector('#ipipd-'+name),repeat:()=>vm.runInContext(source,context)};
+  return {
+    calls,events,document,root,behavior,confirmations,
+    get:name=>root.querySelector('#ipipd-'+name),
+    repeat:()=>vm.runInContext(source,context),
+    pendingTimers:()=>timers.size,
+    runTimers:async()=>{const pending=Array.from(timers.values());timers.clear();pending.forEach(fn=>fn());await flush();}
+  };
 }
 let passed=0;
 async function test(name,fn) { await fn(); passed++; console.log('PASS '+name); }
@@ -239,6 +252,46 @@ async function preview(p) {
     await p.get('preview').listeners.click();const calls=p.calls.filter(c=>c.url.endsWith('/preview'));
     assert.equal(calls.length,2);assert.equal(new Set(calls.map(c=>c.data.countryCode+':'+c.data.ispType+':'+c.data.tag)).size,2);
     assert.equal(calls.some(c=>Object.hasOwn(c.data,'businessType')),false);
+  });
+  await test('C21A shipped defaults are all ISP types and all channel tags',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    assert.match(html,/id="ipipd-isp"><option value="" selected>全部线路类型/);
+    assert.match(html,/id="ipipd-tag"><option value="" selected>全部渠道标签/);
+    const p=page('complete');await flush();
+    assert.equal(p.get('isp').value,'');
+    assert.equal(p.get('tag').value,'');
+  });
+  await test('C21B selecting a country schedules one automatic all-route query',async()=>{
+    const p=page('complete');await flush();
+    p.get('server').value='7';p.get('country').value='USA';p.get('country').listeners.change();
+    assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,0);
+    assert.equal(p.pendingTimers(),1);
+    await p.runTimers();
+    const calls=p.calls.filter(c=>c.url.endsWith('/preview'));
+    assert.equal(calls.length,2);
+    assert.deepEqual(Array.from(new Set(calls.map(c=>c.data.ispType))).sort(),['1','2']);
+    assert.equal(calls.every(c=>c.data.countryCode==='USA'&&c.data.tag==='NONE'),true);
+    assert.match(p.get('message').textContent,/查询完成 2\/2/);
+  });
+  await test('C21C choosing a city debounces the country query and reuses all filters',async()=>{
+    const p=page('complete');await flush();
+    p.get('server').value='7';p.get('country').value='USA';p.get('country').listeners.change();
+    p.get('city').value='USACALLAX';p.get('city').listeners.change();
+    assert.equal(p.pendingTimers(),1);
+    await p.runTimers();
+    const calls=p.calls.filter(c=>c.url.endsWith('/preview'));
+    assert.equal(calls.length,2);
+    assert.equal(calls.every(c=>c.data.cityCode==='USACALLAX'&&!Object.hasOwn(c.data,'countryCode')),true);
+    assert.deepEqual(Array.from(new Set(calls.map(c=>c.data.ispType))).sort(),['1','2']);
+  });
+  await test('C21D automatic all-route queries use at most two parallel requests',async()=>{
+    const p=page('complete');await flush();
+    p.behavior.tags=[{code:'NONE',name:'普通'},{code:'Premium',name:'精品'}];
+    p.get('server').value='7';p.get('country').value='USA';p.get('country').listeners.change();
+    await p.runTimers();
+    assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,4);
+    assert.doesNotMatch(source,/setTimeout\(resolve, 200\)/);
+    assert.match(source,/const concurrency = 2/);
   });
   await test('C22 new import sends the reviewed sale price, keeps custom name and shows upstream price',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
@@ -425,7 +478,7 @@ async function preview(p) {
     const pending=p.behavior.directoryResolvers[0];pending.resolve(pending.data);await flush();
     assert.equal(p.calls.filter(c=>c.url.endsWith('/preview')).length,0);
     assert.deepEqual(p.get('country').children.map(n=>n.value),['','USA','CAN']);
-    assert.match(p.get('message').textContent,/选择国家或城市后查询/);
+    assert.match(p.get('message').textContent,/选择国家或城市.*自动查询/);
   });
   await test('C37 blank scope never triggers an inventory or directory scan',async()=>{
     const p=page('complete');await flush();p.get('server').value='7';const count=p.calls.length;
@@ -477,7 +530,7 @@ async function preview(p) {
   });
   await test('C42 catalog script uses a new cache key after removing legacy controls',async()=>{
     const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
-    assert.match(html,/catalog\.js\?v=20261124-manual-routes-v1/);
+    assert.match(html,/catalog\.js\?v=20261125-auto-all-routes-v1/);
     assert.doesNotMatch(html,/catalog\.js\?v=20261118-line-pricing-v1/);
   });
   await test('C43 one unpriced route is skipped without aborting priced routes',async()=>{

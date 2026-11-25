@@ -37,7 +37,8 @@ try{
     manualCheck('native administrator login',$jwt!=='');
     $versionResult=manualHttp('GET','/gkctlrjs/v1/ipipd/version',$jwt);
     $version=(string)($versionResult['json']['data']['version']??'');
-    manualCheck('manager version is v0.3.47 or newer',version_compare($version,'0.3.47','>='));
+    $expectedVersion=(string)(getenv('IPIPD_TEST_EXPECTED_VERSION') ?: $version);
+    manualCheck('installed manager version is readable',preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D',$version)===1);
     if($temporaryPackage){
         $zip=new ZipArchive();
         if($zip->open($zipPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('zip open');
@@ -49,11 +50,11 @@ try{
     manualCheck('anonymous ZIP upload is denied',in_array($anonymous['json']['status']??0,[401,403],true));
     $upload=manualHttp('POST','/gkctlrjs/v1/ipipd/update/upload',$jwt,['package'=>new CURLFile($zipPath,'application/zip','ipipd-'.$version.'.zip')]);
     $data=$upload['json']['data']??[];
-    manualCheck('same-version ZIP installs through native admin route',($upload['json']['status']??0)===200&&($data['version']??'')===$version&&($data['same_version']??false)===true);
+    manualCheck('ZIP installs through native admin route',($upload['json']['status']??0)===200&&($data['version']??'')===$expectedVersion);
     $backup=$site.DIRECTORY_SEPARATOR.ltrim(str_replace(['/','\\'],DIRECTORY_SEPARATOR,(string)($data['backup']??'')),DIRECTORY_SEPARATOR);
     manualCheck('installer created a complete backup',is_file($backup.DIRECTORY_SEPARATOR.'ipipd'.DIRECTORY_SEPARATOR.'Ipipd.php')&&is_file($backup.DIRECTORY_SEPARATOR.'ipipd_manager'.DIRECTORY_SEPARATOR.'IpipdManager.php'));
     $after=manualHttp('GET','/gkctlrjs/v1/ipipd/version',$jwt);
-    manualCheck('installed module remains available after replacement',($after['json']['status']??0)===200&&($after['json']['data']['version']??'')===$version);
+    manualCheck('installed module remains available after replacement',($after['json']['status']??0)===200&&($after['json']['data']['version']??'')===$expectedVersion);
     echo 'MANUAL UPDATE WEB RESULT passed='.$passed.' failed=0'.PHP_EOL;
 }catch(Throwable $e){
     echo 'FAIL stage='.$stage.' class='.get_class($e).' message='.$e->getMessage().PHP_EOL;

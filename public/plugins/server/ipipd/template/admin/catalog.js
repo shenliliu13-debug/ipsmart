@@ -12,6 +12,7 @@
   const element = name => root.querySelector('#ipipd-' + name);
   const state = { token: '', serverId: '', currency: 'CNY', rows: [], mode: 'catalog' };
   let directory = null, directoryServer = '', directoryRequest = 0, stopped = false, previewRequest = 0, operation = 0;
+  let autoQueryTimer = 0;
   let directoryCities = [], inventoryLocations = { countries: [], cities: [] }, resultScope = '';
   const message = text => { element('message').textContent = text; };
   const errorMessage = error => {
@@ -268,7 +269,7 @@
     cities();
     element('city').value = inventoryLocations.cities.some(item => item.code === selectedCity && (!element('country').value || item.country_code === element('country').value)) ? selectedCity : '';
     element('city').disabled = !inventoryLocations.cities.length;
-    element('directory-summary').textContent = '上游可用地区摘要：' + inventoryLocations.countries.length + ' 个国家 / 地区、' + directoryCities.length + ' 个城市。未逐国扫描，尚未生成资源预览；请选择地区后预览。';
+    element('directory-summary').textContent = '上游可用地区摘要：' + inventoryLocations.countries.length + ' 个国家 / 地区、' + directoryCities.length + ' 个城市。选择国家或城市后会自动查询全部线路。';
   };
   const loadDirectory = async id => {
     const requestId = ++directoryRequest;
@@ -280,11 +281,11 @@
     if (data.source !== 'available_locations_summary') throw new Error('可用地区摘要尚未就绪，请更新 IPIPD 模块；不会退回全量地区扫描');
     const tag = element('tag').value;
     directory = data; directoryServer = id;
-    element('tag').replaceChildren(); option(element('tag'), '', '全部渠道标签（逐项查询）');
+    element('tag').replaceChildren(); option(element('tag'), '', '全部渠道标签');
     for (const item of data.tags) option(element('tag'), item.code, item.name || item.code);
     element('tag').value = data.tags.some(t => t.code === tag) ? tag : '';
     populateDirectoryFilters();
-    message(data.countries.length ? '可用地区已加载，请选择国家或城市后查询并预览资源。' : '当前接口和线路、标签下没有有库存地区；未扫描其他国家。');
+    message(data.countries.length ? '可用地区已加载，请选择国家或城市；随后会自动查询全部线路。' : '当前接口和线路、标签下没有有库存地区；未扫描其他国家。');
     return true;
   };
   const renderRows = (rows, token, expires) => {
@@ -401,9 +402,38 @@
     updateSelectAll();
   });
   element('apply-pricing').addEventListener('click', () => run(() => { applySelectedPricing(); }));
-  element('country').addEventListener('input', () => { cities(); invalidate(); message('已选择国家，请点击查询并预览资源；尚未请求详细库存。'); });
-  element('city').addEventListener('input', () => { invalidate(); message('已选择城市，请点击查询并预览资源；尚未请求详细库存。'); });
+  const clearAutoQuery = () => {
+    if (!autoQueryTimer) return;
+    clearTimeout(autoQueryTimer);
+    autoQueryTimer = 0;
+  };
+  const scheduleAutoQuery = () => {
+    clearAutoQuery();
+    if (!element('server').value || (!element('country').value && !element('city').value)) return;
+    autoQueryTimer = setTimeout(() => {
+      autoQueryTimer = 0;
+      run(() => queryInventory('catalog'));
+    }, 700);
+  };
+  element('country').addEventListener('input', () => {
+    clearAutoQuery();
+    cities();
+    invalidate();
+    message(element('country').value
+      ? '已选择国家，将在 0.7 秒后自动查询；如需查询全国可直接等待。'
+      : '请选择国家 / 地区或城市。');
+  });
+  element('country').addEventListener('change', scheduleAutoQuery);
+  element('city').addEventListener('input', () => {
+    clearAutoQuery();
+    invalidate();
+    message(element('city').value
+      ? '已选择城市，将在 0.7 秒后自动查询全部 ISP 和渠道标签。'
+      : '已切换为不限城市，将查询当前国家的全部城市。');
+  });
+  element('city').addEventListener('change', scheduleAutoQuery);
   const handleServerChange = () => {
+    clearAutoQuery();
     directory = null; directoryServer = ''; directoryRequest++;
     invalidate(true); operation++;
     message(element('server').value ? '接口已切换，正在自动读取可用地区摘要…' : '请先选择上游接口');
@@ -412,6 +442,7 @@
   };
   element('server').addEventListener('change', handleServerChange);
   for (const field of ['isp', 'tag']) element(field).addEventListener('input', () => {
+    clearAutoQuery();
     // Filter changes invalidate the price preview, but keep the selected
     // geography. loadDirectory will clear it only when the new filter no
     // longer contains that country or city.
@@ -421,6 +452,7 @@
   element('dictionaries').addEventListener('click', () => run(async () => { invalidate(true); await loadDirectory(serverId()); }));
   element('stop').addEventListener('click', () => { stopped = true; message('正在停止；等待当前只读请求结束。已显示的部分结果不能导入。'); });
   async function queryInventory(mode = 'catalog') {
+    clearAutoQuery();
     const detectOnly = mode === 'detect';
     const selectedCountry = element('country').value, selectedCity = element('city').value;
     invalidate(); state.mode = mode; const id = serverId();
@@ -436,7 +468,9 @@
     if (!selectedCountry && !selectedCity) throw new Error('请先选择国家 / 地区或城市，再查询库存；不会自动扫描全部国家');
     const scopes = selectedCity ? [{ cityCode: selectedCity }] : [{ countryCode: selectedCountry }];
     if (!scopes.length) throw new Error('上游没有返回可查询的国家 / 地区');
-    const tags = element('tag').value ? [element('tag').value] : directory.tags.map(t => t.code);
+    const tags = element('tag').value
+      ? [element('tag').value]
+      : (directory.tags.length ? directory.tags.map(t => t.code) : ['NONE']);
     const isps = element('isp').value ? [element('isp').value] : ['1', '2'];
     const total = scopes.length * tags.length * isps.length;
     if (!total) throw new Error('上游没有返回可查询的地区或分类');
@@ -444,69 +478,78 @@
       (element('isp').value === '2' ? '原生' : element('isp').value === '1' ? '广播' : '全部线路') + '；' +
       (element('tag').value ? '标签 ' + element('tag').value : '全部标签') + '；不按业务类型展开';
     let done = 0, omittedUnpriced = 0; const seen = new Set(), collected = new Map(); stopped = false; element('stop').hidden = false;
-    const fetchQuery = async query => {
+    const queries = [];
+    for (const geography of scopes) for (const isp of isps) for (const tag of tags) {
+      queries.push(Object.assign({}, geography, { ispType: isp, tag }));
+    }
+    const fetchQuery = async (query, batchPosition, batchSize) => {
         if (stopped) throw new Error('查询已停止（' + done + '/' + total + '）。当前仅为部分结果，不允许导入；可缩小筛选范围重新查询。');
-        message((detectOnly ? '正在检测新增线路 ' : '正在查询 ') + (done + 1) + '/' + total + '；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
+        message((detectOnly ? '正在检测新增线路 ' : '正在查询 ') +
+          Math.min(done + batchPosition + 1, total) + '/' + total +
+          '；本批 ' + batchSize + ' 组并行；已找到 ' + collected.size + ' 个商品组。范围：' + scope + '。可点击右下角停止。');
         let data;
         try { data = await request('post', 'server/' + id + '/preview', query); }
         catch (error) { throw new Error('查询未完成（' + done + '/' + total + '），不能导入部分结果。' + errorMessage(error)); }
         done++;
-        if (done < total) await new Promise(resolve => setTimeout(resolve, 200));
         return data;
     };
+    const absorb = data => {
+      omittedUnpriced += Number(data.omitted_unpriced_variants) || 0;
+      for (const row of data.rows) {
+        let variants = Array.isArray(row.variants) ? row.variants.slice() : [];
+        if (!variants.length && !row.existing_product_id && !row.legacy_migration) {
+          variants = [{
+            key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
+            tag: row.resource.tag, available_count: row.available_count,
+            upstream_price: row.upstream_price, currency: row.currency
+          }];
+        }
+        let group = collected.get(row.key);
+        if (!group) {
+          group = {...row, variants: [], new_variants: [], preview_tokens: [], expires_at: data.expires_at};
+          collected.set(row.key, group);
+        } else if (!group.existing_product_id && row.existing_product_id) {
+          group.existing_product_id = row.existing_product_id;
+          group.existing_product_name = row.existing_product_name || '';
+          group.legacy_migration = !!row.legacy_migration;
+          group.legacy_source_key = row.legacy_source_key || '';
+        } else if (group.existing_product_id && row.existing_product_id &&
+          String(group.existing_product_id) !== String(row.existing_product_id)) {
+          throw new Error('该城市有多个旧版分线路商品，已停止汇总，请先人工处理');
+        }
+        group.preview_tokens.push(data.preview_token);
+        group.expires_at = Math.min(group.expires_at, data.expires_at);
+        const appendVariant = (target, variant) => {
+          if (!variant || typeof variant.key !== 'string' || seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
+          seen.add(variant.key);
+          const rawCost = String(variant.upstream_price ?? '').trim();
+          const cost = Number(rawCost);
+          if (rawCost === '' || !Number.isFinite(cost) || cost <= 0) {
+            omittedUnpriced++;
+            return;
+          }
+          target.push(variant);
+          group.available_count = Math.max(group.available_count || 0, variant.available_count);
+          group.upstream_price = Math.max(Number(group.upstream_price) || 0, cost).toFixed(2);
+          if (group.currency && variant.currency && group.currency !== variant.currency) throw new Error('同一商品组的线路币种不一致');
+          group.currency = variant.currency || group.currency;
+        };
+        for (const variant of variants) appendVariant(group.variants, variant);
+        for (const variant of Array.isArray(row.new_variants) ? row.new_variants : []) appendVariant(group.new_variants, variant);
+        if (!group.variants.length && !group.new_variants.length) collected.delete(row.key);
+      }
+      if (seen.size > 10000) throw new Error('线路超过本页安全上限，未完成查询，请缩小范围');
+    };
     try {
-      for (const geography of scopes) for (const isp of isps) for (const tag of tags) {
+      const concurrency = 2;
+      for (let offset = 0; offset < queries.length; offset += concurrency) {
+        if (stopped) throw new Error('查询已停止（' + done + '/' + total + '）。当前仅为部分结果，不允许导入；可缩小筛选范围重新查询。');
+        const batch = queries.slice(offset, offset + concurrency);
         // One request per region/ISP/tag. Keep the upstream-selected business code in
         // the immutable preview for procurement; never enumerate business types.
-        const data = await fetchQuery(Object.assign({}, geography, { ispType: isp, tag }));
+        const dataItems = await Promise.all(batch.map((query, index) => fetchQuery(query, index, batch.length)));
         if (revision !== previewRequest || String(id) !== String(element('server').value)) return;
-        omittedUnpriced += Number(data.omitted_unpriced_variants) || 0;
-        for (const row of data.rows) {
-          let variants = Array.isArray(row.variants) ? row.variants.slice() : [];
-          if (!variants.length && !row.existing_product_id && !row.legacy_migration) {
-            variants = [{
-              key: row.key, businessType: row.resource.businessType, ispType: row.resource.ispType,
-              tag: row.resource.tag, available_count: row.available_count,
-              upstream_price: row.upstream_price, currency: row.currency
-            }];
-          }
-          let group = collected.get(row.key);
-          if (!group) {
-            group = {...row, variants: [], new_variants: [], preview_tokens: [], expires_at: data.expires_at};
-            collected.set(row.key, group);
-          } else if (!group.existing_product_id && row.existing_product_id) {
-            group.existing_product_id = row.existing_product_id;
-            group.existing_product_name = row.existing_product_name || '';
-            group.legacy_migration = !!row.legacy_migration;
-            group.legacy_source_key = row.legacy_source_key || '';
-          } else if (group.existing_product_id && row.existing_product_id &&
-            String(group.existing_product_id) !== String(row.existing_product_id)) {
-            throw new Error('该城市有多个旧版分线路商品，已停止汇总，请先人工处理');
-          }
-          group.preview_tokens.push(data.preview_token);
-          group.expires_at = Math.min(group.expires_at, data.expires_at);
-          const appendVariant = (target, variant) => {
-            if (!variant || typeof variant.key !== 'string' || seen.has(variant.key)) throw new Error('上游返回重复线路，已停止汇总');
-            seen.add(variant.key);
-            const rawCost = String(variant.upstream_price ?? '').trim();
-            const cost = Number(rawCost);
-            if (rawCost === '' || !Number.isFinite(cost) || cost <= 0) {
-              // A route without a trustworthy cost cannot be imported. Skip
-              // only that route and keep every other priced route usable.
-              omittedUnpriced++;
-              return;
-            }
-            target.push(variant);
-            group.available_count = Math.max(group.available_count || 0, variant.available_count);
-            group.upstream_price = Math.max(Number(group.upstream_price) || 0, cost).toFixed(2);
-            if (group.currency && variant.currency && group.currency !== variant.currency) throw new Error('同一商品组的线路币种不一致');
-            group.currency = variant.currency || group.currency;
-          };
-          for (const variant of variants) appendVariant(group.variants, variant);
-          for (const variant of Array.isArray(row.new_variants) ? row.new_variants : []) appendVariant(group.new_variants, variant);
-          if (!group.variants.length && !group.new_variants.length) collected.delete(row.key);
-        }
-        if (seen.size > 10000) throw new Error('线路超过本页安全上限，未完成查询，请缩小范围');
+        for (const data of dataItems) absorb(data);
       }
       if (stopped) throw new Error('查询已停止，部分结果不能导入');
       let resultRows = Array.from(collected.values());
@@ -610,7 +653,7 @@
     for (const group of data.groups) option(element('group'), group.id, (group.parent_name ? group.parent_name + ' / ' : '') + group.name + ' (#' + group.id + ')');
     for (const menu of data.client_menus || []) option(element('menu'), menu.id, menu.name + ' (#' + menu.id + ')');
     if (data.servers.some(server => String(server.id) === root.dataset.serverId)) element('server').value = root.dataset.serverId;
-    message(data.servers.length ? '选择接口会自动读取有库存地区；选择国家或城市后，再点击预览。导入仍需手动确认。' : '请先在接口管理中新增并启用 IPIPD 接口。');
+    message(data.servers.length ? '选择接口会自动读取有库存地区；选择国家或城市后会自动查询全部 ISP 和渠道标签，导入仍需手动确认。' : '请先在接口管理中新增并启用 IPIPD 接口。');
     if (element('server').value) await loadDirectory(serverId());
   });
 }());

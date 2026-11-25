@@ -49,7 +49,7 @@
       <p id="ipipd-route-sync-message" class="ipipd-route-sync-message" role="status" aria-live="polite">正在读取定时任务状态…</p>
       <div class="ipipd-route-sync-metrics" aria-label="最近一次定时任务结果">
         <div><span>上次执行</span><strong id="ipipd-route-sync-last">尚未执行</strong></div>
-        <div><span>下次计划</span><strong id="ipipd-route-sync-next">每周日 03:00</strong></div>
+        <div><span>下次计划</span><strong id="ipipd-route-sync-next">等待首次执行</strong></div>
         <div><span>新增线路</span><strong id="ipipd-route-sync-added">0</strong></div>
         <div><span>待处理</span><strong id="ipipd-route-sync-pending">0</strong></div>
         <div><span>检查商品</span><strong id="ipipd-route-sync-products">0</strong></div>
@@ -57,7 +57,7 @@
       <div class="ipipd-route-sync-command">
         <div>
           <span>宝塔 Shell 脚本</span>
-          <small id="ipipd-route-sync-schedule">建议每周日 03:00 执行</small>
+          <small id="ipipd-route-sync-schedule">每 7 天执行一次，建议周日 03:00</small>
         </div>
         <code id="ipipd-route-sync-command">正在生成执行命令…</code>
         <div class="ipipd-route-sync-actions">
@@ -69,7 +69,7 @@
         <summary>宝塔计划任务怎么设置</summary>
         <ol>
           <li>宝塔面板 → 计划任务 → 添加任务。</li>
-          <li>任务类型选“Shell 脚本”，执行周期选“每周”，时间设为“周日 03:00”。</li>
+          <li>任务类型选“Shell 脚本”，执行周期选“每周”，时间设为“周日 03:00”，即每 7 天一次。</li>
           <li>把上方完整命令粘贴到脚本内容，保存后点击“执行一次”验证。</li>
           <li>回到这里点击“刷新状态”，应显示“正常”或“正常·无变化”。</li>
         </ol>
@@ -249,11 +249,11 @@
         state.className='ipipd-route-sync-state '+(data.healthy?'is-ready':data.state==='running'?'is-running':'is-error');
         message.textContent=data.message||'';
         last.textContent=fmt(data.last_finished_at||data.last_started_at);
-        next.textContent=fmt(data.next_schedule_at);
+        next.textContent=Number(data.next_schedule_at||0)?fmt(data.next_schedule_at):'等待首次执行';
         added.textContent=String(Number(data.added_count||0));
         pending.textContent=String(Number(data.pending_count||0));
         products.textContent=String(Number(data.scanned_product_count||0));
-        schedule.textContent=(data.initialized?'计划：':'首次运行后启用：')+(data.schedule_label||'每周日 03:00');
+        schedule.textContent=(data.initialized?'计划：':'首次运行后启用：')+(data.schedule_label||'每 7 天执行一次');
         currentCommand=data.command||'';
         command.textContent=currentCommand||'未生成执行命令';
         copy.disabled=!currentCommand;

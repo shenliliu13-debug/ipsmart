@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261124-manual-routes-v1" />
+<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261125-auto-all-routes-v1" />
 <section id="ipipd-catalog" class="ipipd-card ipipd-module-card" data-server-id="{$ipipd_server_id|default=0}">
   <div class="ipipd-section-heading">
     <div>
@@ -12,15 +12,15 @@
   </div>
   <fieldset id="ipipd-fields">
     <legend>接口与查询条件</legend>
-    <p class="ipipd-field-help">先在 IDCsmart 接口管理中新增 IPIPD 接口，再回到这里选择来源。密钥只保存在原生接口配置中。</p>
+    <p class="ipipd-field-help">选择接口、国家和可选城市后自动查询全部线路。ISP 类型与渠道标签默认全部，无需逐项选择；密钥只保存在原生接口配置中。</p>
     <div class="ipipd-grid">
       <label>上游接口<select id="ipipd-server"><option value="">请选择接口</option></select></label>
       <label>导入到二级商品分组<select id="ipipd-group"><option value="">请选择分组</option></select></label>
       <label>客户中心展示栏目<select id="ipipd-menu"><option value="">请选择栏目</option></select></label>
       <label>有库存国家 / 地区<select id="ipipd-country" disabled><option value="">选择接口后自动加载</option></select></label>
       <label>有库存城市（可选）<select id="ipipd-city" disabled><option value="">选择接口后自动加载</option></select></label>
-      <label>ISP 类型<select id="ipipd-isp"><option value="2">原生</option><option value="1">广播</option><option value="">全部线路类型</option></select></label>
-      <label>渠道标签<select id="ipipd-tag"><option value="NONE">普通</option></select></label>
+      <label>ISP 类型（可选）<select id="ipipd-isp"><option value="" selected>全部线路类型</option><option value="2">原生</option><option value="1">广播</option></select></label>
+      <label>渠道标签（可选）<select id="ipipd-tag"><option value="" selected>全部渠道标签</option></select></label>
     </div>
     <div class="ipipd-actions ipipd-actions-primary">
       <button id="ipipd-preview" class="ipipd-button ipipd-button-primary" type="button">查询并预览资源</button>
@@ -28,7 +28,7 @@
       <button id="ipipd-dictionaries" class="ipipd-button" type="button">刷新可用地区</button>
     </div>
     <p id="ipipd-directory-summary" class="ipipd-directory-summary">选择接口后自动获取上游有库存地区摘要，不逐国扫描、不生成商品预览。</p>
-    <p class="ipipd-inline-note">先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。地区摘要仅用于选择位置；实际可下单库存和业务参数以预览接口为准，不使用摘要中的线路或网段拼接下单参数。库存不预留，导入不会采购。</p>
+    <p class="ipipd-inline-note">选择国家后自动查询该国家，选择城市后自动切换为该城市；ISP 和渠道标签默认全部。地区摘要仅用于选择位置，库存与价格仍以实际查询结果为准。</p>
     <p id="ipipd-message" class="ipipd-status-message" role="status" aria-live="polite">正在加载接口与商品分组…</p>
     <div class="ipipd-results-heading">
       <div><strong>资源预览</strong><span>库存和价格以本次查询结果为准</span></div>
@@ -72,11 +72,11 @@
   <details class="ipipd-more-settings">
     <summary>查询与导入规则</summary>
     <div>
-      <p>先选择有库存的国家或城市，再点击“查询并预览资源”，只查询所选范围。库存不预留，导入不会采购。</p>
+      <p>选择国家或城市后会自动查询；ISP 和渠道标签默认全部。库存不预留，导入不会采购。</p>
       <p>每个城市只创建一个 IDCsmart 商品。利润比例按每条线路自己的上游成本计算并向上取到分，客户选择哪条线路就按哪条线路的售价结算；商品原生起售价取组内最低线路售价。固定价格作为整组统一价，不得低于组内最高成本。重复导入不会覆盖人工价格。</p>
       <p>栏目未指定商品范围时，会显示该模块的全部已购产品，并始终按客户隔离。</p>
     </div>
   </details>
   <button id="ipipd-stop" type="button" hidden>停止查询</button>
 </section>
-<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261124-manual-routes-v1"></script>
+<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261125-auto-all-routes-v1"></script>

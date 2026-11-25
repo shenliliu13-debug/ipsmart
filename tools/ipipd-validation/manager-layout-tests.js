@@ -63,6 +63,8 @@ test('L07 weekly line task card exposes status, counters, copyable command and B
   assert.match(html,/id="ipipd-route-sync-next"/);
   assert.match(html,/宝塔计划任务怎么设置/);
   assert.match(html,/route-sync\/status/);
+  assert.match(html,/每 7 天执行一次/);
+  assert.equal(html.includes('cd /www/wwwroot/你的站点目录'),false);
   assert.match(css,/#ipipd-manager \.ipipd-route-sync-metrics/);
 });
 
