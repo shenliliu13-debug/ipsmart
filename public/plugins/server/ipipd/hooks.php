@@ -4,9 +4,11 @@ use server\ipipd\logic\PurchaseStateGuard;
 use server\ipipd\logic\RenewalRuntime;
 use server\ipipd\logic\StockSync;
 use server\ipipd\logic\ClientMenu;
+use server\ipipd\logic\ProductListStockDisplay;
 
 if (PurchaseRuntime::readEnabled()) { PurchaseStateGuard::register(); }
 add_hook('before_task_create',function ($param) { PurchaseStateGuard::beforeTask($param); });
+add_hook('product_left_join_append',function ($param) { ProductListStockDisplay::apply($param); });
 add_hook('clientarea_index',function () {
     try { ClientMenu::ensureFields(); } catch (\Throwable $e) { /* Never block the native client page. */ }
     \server\ipipd\logic\NativeSyncResult::scrubAllLegacyBaseInfo();

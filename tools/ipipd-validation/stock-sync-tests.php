@@ -4,6 +4,7 @@ namespace IpipdStockSyncTests;
 
 use server\ipipd\logic\StockSync;
 use server\ipipd\logic\StockSyncPresenter;
+use server\ipipd\logic\ProductListStockDisplay;
 
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 $root=dirname(__DIR__,2);
@@ -27,10 +28,30 @@ $eq=function($actual,$expected,$label='') {
     }
 };
 
-$test('SS01 product-list requests no longer synchronize upstream stock',function() use($root,$eq){
+$test('SS01 product-list hook displays stock without synchronizing upstream stock',function() use($root,$eq){
     $hooks=file_get_contents($root.'/public/plugins/server/ipipd/hooks.php');
-    $eq(strpos($hooks,'product_left_join_append'),false,'list hook');
+    $eq(strpos($hooks,"add_hook('product_left_join_append'")!==false,true,'list display hook');
+    $eq((bool)preg_match('/product_left_join_append.*StockSync::refresh/m',$hooks),false,'no upstream refresh in list hook');
     $eq(strpos($hooks,"add_hook('five_minute_cron'")!==false,true,'cron hook');
+});
+
+$test('SS01A customer list exposes only positive IPIPD stock through native display flag',function() use($eq){
+    $field='p.id,p.name,p.stock_control,p.qty';
+    $params=['field'=>$field,'clientarea'=>true];
+    ProductListStockDisplay::apply($params);
+    $eq(strpos($params['field'],"s.module='ipipd' AND p.qty>0 THEN 1")!==false,true);
+    $eq(strpos($params['field'],"WHEN s.module='ipipd' THEN 0")!==false,true);
+    $eq(strpos($params['field'],'ELSE p.stock_control END AS stock_control')!==false,true);
+});
+
+$test('SS01B admin and non-matching product fields remain unchanged',function() use($eq){
+    $adminField='p.id,p.stock_control,p.qty';
+    $admin=['field'=>$adminField,'clientarea'=>false];
+    ProductListStockDisplay::apply($admin);
+    $eq($admin['field'],$adminField);
+    $other=['field'=>'p.id,p.qty','clientarea'=>true];
+    ProductListStockDisplay::apply($other);
+    $eq($other['field'],'p.id,p.qty');
 });
 
 $test('SS02 stock task uses its own persisted status row',function() use($eq){
