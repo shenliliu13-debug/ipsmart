@@ -106,4 +106,15 @@ $test('SS06 admin API and status card are wired',function() use($root,$eq){
     $eq(strpos($ui,'id="ipipd-stock-sync-command"')!==false,true);
 });
 
+$test('SS07 manual sync initializes its persisted status table',function() use($root,$eq){
+    $source=file_get_contents($root.'/public/plugins/server/ipipd/logic/StockSync.php');
+    $eq(strpos($source,'RouteSyncSchema::install();')!==false,true);
+    $eq(
+        strpos($source,'RouteSyncSchema::install();') <
+        strpos($source,'self::markRunning($started, $source);'),
+        true,
+        'schema initialization must precede the first status write'
+    );
+});
+
 echo 'STOCK SYNC RESULT passed='.$passed.' failed=0'.PHP_EOL;

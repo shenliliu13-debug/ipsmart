@@ -69,6 +69,7 @@ try {
     $run=stockSyncWebHttp('POST','/gkctlrjs/v1/ipipd/stock-sync/run',$jwt);
     $runData=$run['json']['data']??[];
     stockSyncWebCheck('administrator can run stock sync',($run['json']['status']??0)===200);
+    stockSyncWebCheck('manual sync returns initialized status',($runData['initialized']??false)===true);
     stockSyncWebCheck('stock sync records a completed state',in_array($runData['state']??'',['success','partial','overdue'],true));
     stockSyncWebCheck('stock sync records checked products',isset($runData['scanned_product_count']));
 

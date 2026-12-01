@@ -61,6 +61,15 @@ class StockSync
     {
         if (Cache::get(self::RUN_LOCK)) return self::result(0, 0, 0, 0, 'running');
         Cache::set(self::RUN_LOCK, 1, 1800);
+        try {
+            // The status table is shared with the weekly route task. A manual
+            // stock sync must initialize it without requiring Baota/Native cron
+            // to run once first. Status persistence remains best-effort so a
+            // schema permission issue never blocks the actual stock refresh.
+            RouteSyncSchema::install();
+        } catch (\Throwable $e) {
+            error_log('IPIPD stock sync status table initialization failed; stock refresh will continue.');
+        }
         $started = time();
         self::markRunning($started, $source);
         try {
