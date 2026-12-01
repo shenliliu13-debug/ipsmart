@@ -27,8 +27,9 @@ test('L03 resource, operations and upgrade areas render in independent order',()
   const guide=position('aria-label="快速开始"');
   const catalog=position('catalog.html');
   const expiry=position('expiry.html');
+  const stock=position('id="ipipd-stock-sync"');
   const updater=position('id="ipipd-updater"');
-  assert.ok(guide<catalog&&catalog<expiry&&expiry<updater);
+  assert.ok(guide<catalog&&catalog<expiry&&expiry<stock&&stock<updater);
 });
 
 test('L04 quick-start steps are horizontal on desktop',()=>{
@@ -66,6 +67,17 @@ test('L07 weekly line task card exposes status, counters, copyable command and B
   assert.match(html,/每 7 天执行一次/);
   assert.equal(html.includes('cd /www/wwwroot/你的站点目录'),false);
   assert.match(css,/#ipipd-manager \.ipipd-route-sync-metrics/);
+});
+
+test('L08 stock sync card exposes native-cron status and administrator actions',()=>{
+  assert.match(html,/id="ipipd-stock-sync"/);
+  assert.match(html,/id="ipipd-stock-sync-state"/);
+  assert.match(html,/id="ipipd-stock-sync-run"/);
+  assert.match(html,/id="ipipd-stock-sync-command"/);
+  assert.match(html,/stock-sync\/status/);
+  assert.match(html,/stock-sync\/run/);
+  assert.match(html,/建议每 15 分钟执行一次/);
+  assert.match(css,/#ipipd-manager > #ipipd-stock-sync/);
 });
 
 console.log('MANAGER LAYOUT RESULT passed='+passed+' failed=0');

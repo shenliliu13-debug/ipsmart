@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.51']; }
+    public function metaData() { return ['display_name'=>'IPIPD 对接（开发预览）','version'=>'0.3.52']; }
     public function afterCreateFirstServer() {
         Schema::install();
         \server\ipipd\logic\PurchaseSchema::install();

@@ -16,6 +16,8 @@ Route::group(DIR_ADMIN.'/v1/ipipd',function () {
     Route::get('expiry/hosts','\\server\\ipipd\\controller\\admin\\ExpiryController@index');
     Route::get('expiry/host/:host_id','\\server\\ipipd\\controller\\admin\\ExpiryController@check');
     Route::get('route-sync/status','\\server\\ipipd\\controller\\admin\\RouteSyncController@status');
+    Route::get('stock-sync/status','\\server\\ipipd\\controller\\admin\\StockSyncController@status');
+    Route::post('stock-sync/run','\\server\\ipipd\\controller\\admin\\StockSyncController@run');
     Route::post('host/:host_id/recover','\\server\\ipipd\\controller\\admin\\OperationsController@recover');
     Route::post('client_menu',$controller.'createClientMenu');
     Route::post('server/:server_id/client_menu',$controller.'assignClientMenu');

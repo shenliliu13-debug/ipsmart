@@ -7,7 +7,6 @@ use server\ipipd\logic\ClientMenu;
 
 if (PurchaseRuntime::readEnabled()) { PurchaseStateGuard::register(); }
 add_hook('before_task_create',function ($param) { PurchaseStateGuard::beforeTask($param); });
-add_hook('product_left_join_append',function ($param) { StockSync::refreshForProductList((array)($param['param'] ?? [])); });
 add_hook('clientarea_index',function () {
     try { ClientMenu::ensureFields(); } catch (\Throwable $e) { /* Never block the native client page. */ }
     \server\ipipd\logic\NativeSyncResult::scrubAllLegacyBaseInfo();

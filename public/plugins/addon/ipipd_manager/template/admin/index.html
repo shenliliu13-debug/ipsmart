@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261124-route-sync-v1" />
+<link rel="stylesheet" href="/plugins/addon/ipipd_manager/template/admin/manager.css?v=20261201-stock-sync-v1" />
 <div id="content">
   <div id="ipipd-manager">
     <header class="ipipd-manager-header">
@@ -75,6 +75,37 @@
         </ol>
         <p id="ipipd-route-sync-proxy"></p>
       </details>
+    </section>
+
+    <section id="ipipd-stock-sync" class="ipipd-card ipipd-stock-sync-card" aria-labelledby="ipipd-stock-sync-title">
+      <div class="ipipd-card-heading">
+        <div>
+          <h2 id="ipipd-stock-sync-title">库存同步</h2>
+        </div>
+        <span id="ipipd-stock-sync-state" class="ipipd-route-sync-state is-loading">读取中</span>
+      </div>
+      <p id="ipipd-stock-sync-message" class="ipipd-route-sync-message" role="status" aria-live="polite">正在读取库存同步状态…</p>
+      <div class="ipipd-route-sync-metrics" aria-label="最近一次库存同步结果">
+        <div><span>上次执行</span><strong id="ipipd-stock-sync-last">尚未同步</strong></div>
+        <div><span>下次建议</span><strong id="ipipd-stock-sync-next">等待首次执行</strong></div>
+        <div><span>检查商品</span><strong id="ipipd-stock-sync-products">0</strong></div>
+        <div><span>更新库存</span><strong id="ipipd-stock-sync-updated">0</strong></div>
+        <div><span>同步失败</span><strong id="ipipd-stock-sync-failed">0</strong></div>
+      </div>
+      <div class="ipipd-route-sync-command">
+        <div>
+          <span>宝塔计划任务</span>
+          <small id="ipipd-stock-sync-schedule">每 15 分钟执行一次，下列命令由当前站点目录自动生成</small>
+        </div>
+        <code id="ipipd-stock-sync-command">正在生成执行命令…</code>
+        <div class="ipipd-route-sync-actions">
+          <button id="ipipd-stock-sync-copy" class="ipipd-button" type="button" disabled>复制命令</button>
+        </div>
+      </div>
+      <div class="ipipd-button-row ipipd-stock-sync-actions-row">
+        <button id="ipipd-stock-sync-run" class="ipipd-button ipipd-button-primary" type="button">立即同步库存</button>
+        <button id="ipipd-stock-sync-refresh" class="ipipd-button" type="button">刷新状态</button>
+      </div>
     </section>
 
     <section id="ipipd-updater" class="ipipd-card ipipd-update-card" aria-labelledby="ipipd-update-title">
@@ -212,6 +243,82 @@
       })
       .catch(function(e){packageStatus.textContent=e.message||'安装失败，当前版本未切换。';packageStatus.classList.add('is-error');packageButton.disabled=false;});
   });
+})();
+</script>
+<script>
+(function(){
+  var state=document.getElementById('ipipd-stock-sync-state');
+  var message=document.getElementById('ipipd-stock-sync-message');
+  var last=document.getElementById('ipipd-stock-sync-last');
+  var next=document.getElementById('ipipd-stock-sync-next');
+  var products=document.getElementById('ipipd-stock-sync-products');
+  var updated=document.getElementById('ipipd-stock-sync-updated');
+  var failed=document.getElementById('ipipd-stock-sync-failed');
+  var schedule=document.getElementById('ipipd-stock-sync-schedule');
+  var command=document.getElementById('ipipd-stock-sync-command');
+  var copy=document.getElementById('ipipd-stock-sync-copy');
+  var run=document.getElementById('ipipd-stock-sync-run');
+  var refresh=document.getElementById('ipipd-stock-sync-refresh');
+  var currentCommand='';
+  function fmt(timestamp){
+    var value=Number(timestamp||0);
+    if(!value)return '尚未同步';
+    try{return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value*1000));}
+    catch(error){return new Date(value*1000).toLocaleString();}
+  }
+  function call(method,path){
+    var headers={'Accept':'application/json','X-Requested-With':'XMLHttpRequest'};
+    var jwt=window.localStorage?window.localStorage.getItem('backJwt'):'';
+    if(jwt)headers.Authorization='Bearer '+jwt;
+    return fetch('/'+window.location.pathname.split('/')[1]+'/v1/ipipd/'+path,{method:method,headers:headers,credentials:'same-origin'})
+      .then(function(response){return response.json().catch(function(){return {status:response.status,msg:'后台响应无效'};});});
+  }
+  function render(response){
+    if(response.status!==200||!response.data)throw new Error(response.msg||'库存同步状态读取失败');
+    var data=response.data;
+    state.textContent=data.state_label||'状态未知';
+    state.className='ipipd-route-sync-state '+(data.healthy?'is-ready':data.state==='running'?'is-running':'is-error');
+    message.textContent=data.message||'';
+    last.textContent=fmt(data.last_finished_at||data.last_started_at);
+    next.textContent=Number(data.next_schedule_at||0)?fmt(data.next_schedule_at):'等待首次执行';
+    products.textContent=String(Number(data.scanned_product_count||0));
+    updated.textContent=String(Number(data.updated_count||0));
+    failed.textContent=String(Number(data.failed_count||0));
+    schedule.textContent=data.schedule_label||'跟随 IDCsmart 原生 think cron，建议每 15 分钟执行一次';
+    currentCommand=data.command||'';
+    command.textContent=currentCommand||'未生成执行命令';
+    copy.disabled=!currentCommand;
+  }
+  function load(){
+    refresh.disabled=true;refresh.textContent='刷新中…';
+    call('GET','stock-sync/status').then(render).catch(function(error){
+      state.textContent='读取失败';state.className='ipipd-route-sync-state is-error';
+      message.textContent=error.message||'库存同步状态读取失败';
+    }).finally(function(){refresh.disabled=false;refresh.textContent='刷新状态';});
+  }
+  run.addEventListener('click',function(){
+    run.disabled=true;refresh.disabled=true;run.textContent='同步中…';
+    state.textContent='正在同步';state.className='ipipd-route-sync-state is-running';
+    message.textContent='正在从 IPIPD 上游更新库存，请稍候…';
+    call('POST','stock-sync/run').then(render).catch(function(error){
+      state.textContent='同步失败';state.className='ipipd-route-sync-state is-error';
+      message.textContent=error.message||'库存同步未完成，原有库存已保留';
+    }).finally(function(){run.disabled=false;refresh.disabled=false;run.textContent='立即同步库存';});
+  });
+  copy.addEventListener('click',function(){
+    if(!currentCommand)return;
+    var done=function(){copy.textContent='已复制';setTimeout(function(){copy.textContent='复制命令';},1400);};
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(currentCommand).then(done).catch(function(){message.textContent='复制失败，请手动选择命令文本。';});
+      return;
+    }
+    var area=document.createElement('textarea');area.value=currentCommand;area.style.position='fixed';area.style.opacity='0';
+    document.body.appendChild(area);area.select();
+    try{document.execCommand('copy');done();}catch(error){message.textContent='复制失败，请手动选择命令文本。';}
+    document.body.removeChild(area);
+  });
+  refresh.addEventListener('click',load);
+  load();
 })();
 </script>
 <script>

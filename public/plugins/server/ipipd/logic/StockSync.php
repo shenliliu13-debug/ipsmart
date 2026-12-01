@@ -18,22 +18,11 @@ class StockSync
     const CACHE_SECONDS = 60;
     const FAILURE_SECONDS = 30;
     const MAX_PRODUCTS_PER_RUN = 500;
+    const STATUS_ID = 2;
+    const RUN_LOCK = 'ipipd_stock_full_sync_lock_v1';
 
     private static $tableChecked = false;
     private static $tableExists = false;
-
-    public static function refreshForProductList(array $param)
-    {
-        try {
-            if (!self::available()) return self::result();
-            $groupId = isset($param['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string)$param['id'])
-                ? (int)$param['id'] : 0;
-            return self::refreshMappings(self::mappings($groupId), false);
-        } catch (\Throwable $e) {
-            error_log('IPIPD stock sync skipped safely; existing stock was retained.');
-            return self::result();
-        }
-    }
 
     public static function refreshProduct($productId)
     {
@@ -56,12 +45,39 @@ class StockSync
     /** Scheduled full refresh. Errors are isolated per upstream group. */
     public static function cron()
     {
+        return self::refreshAll('定时任务');
+    }
+
+    /** Administrator-triggered full refresh. */
+    public static function manual()
+    {
+        if (Cache::get(self::RUN_LOCK)) {
+            throw new \DomainException('库存同步正在执行，请稍后刷新状态');
+        }
+        return self::refreshAll('手动同步');
+    }
+
+    private static function refreshAll($source)
+    {
+        if (Cache::get(self::RUN_LOCK)) return self::result(0, 0, 0, 0, 'running');
+        Cache::set(self::RUN_LOCK, 1, 1800);
+        $started = time();
+        self::markRunning($started, $source);
         try {
-            if (!self::available()) return self::result();
-            return self::refreshMappings(self::mappings(0, 0, self::MAX_PRODUCTS_PER_RUN), true);
+            if (!self::available()) {
+                $result = self::result(0, 0, 0, 0, 'success', '尚未导入可同步的 IPIPD 商品');
+            } else {
+                $result = self::refreshMappings(self::mappings(0, 0, self::MAX_PRODUCTS_PER_RUN), true);
+            }
+            self::markFinished($result, $started);
+            return $result;
         } catch (\Throwable $e) {
             error_log('IPIPD scheduled stock sync skipped safely; existing stock was retained.');
-            return self::result();
+            $result = self::result(0, 0, 0, 1, 'failed', '库存同步失败，原有库存已保留');
+            self::markFinished($result, $started);
+            return $result;
+        } finally {
+            Cache::delete(self::RUN_LOCK);
         }
     }
 
@@ -99,8 +115,8 @@ class StockSync
 
     private static function refreshMappings(array $mappings, $force)
     {
-        if (!$mappings) return self::result();
-        $updated=0;$groupsChecked=0;$servers=[];$queryCache=[];
+        if (!$mappings) return self::result(0, 0, 0, 0, 'success', '暂无可同步的 IPIPD 商品');
+        $updated=0;$groupsChecked=0;$servers=[];$queryCache=[];$failures=0;
         foreach($mappings as $mapping) {
             $serverId=(int)$mapping['server_id'];
             if (!isset($servers[$serverId])) {
@@ -109,6 +125,7 @@ class StockSync
             }
             $server = $servers[$serverId];
             if (!$server || $server['module'] !== 'ipipd' || (int)$server['status'] !== 1 || (int)$server['upstream_use'] !== 0) {
+                $failures++;
                 continue;
             }
             $groupsChecked++;
@@ -160,10 +177,16 @@ class StockSync
                     ->update(['qty'=>$qty,'update_time'=>time()]);
                 if($mappingChanged||$productChanged)$updated++;
             } catch (\Throwable $e) {
+                $failures++;
                 error_log('IPIPD stock group sync failed for product #'.(int)$mapping['product_id'].'; existing stock was retained.');
             }
         }
-        return ['groups'=>$groupsChecked, 'products'=>count($mappings), 'updated'=>$updated];
+        $products=count($mappings);
+        $state=$failures>0 ? ($failures>=$products ? 'failed' : 'partial') : 'success';
+        $message=$state==='success'
+            ? '库存同步完成，检查 '.$products.' 个商品，更新 '.$updated.' 个'
+            : '库存同步部分完成，检查 '.$products.' 个商品，更新 '.$updated.' 个，失败 '.$failures.' 个';
+        return self::result($groupsChecked, $products, $updated, $failures, $state, $message);
     }
 
     private static function queryForVariant($country,$city,array $variant)
@@ -205,8 +228,86 @@ class StockSync
         }
     }
 
-    private static function result()
+    private static function result($groups=0, $products=0, $updated=0, $failures=0, $state='success', $message='')
     {
-        return ['groups'=>0, 'products'=>0, 'updated'=>0];
+        return [
+            'groups'=>(int)$groups,
+            'products'=>(int)$products,
+            'updated'=>(int)$updated,
+            'failures'=>(int)$failures,
+            'state'=>$state,
+            'message'=>$message,
+        ];
+    }
+
+    private static function markRunning($startedAt, $source)
+    {
+        try {
+            $values=[
+                'state'=>'running',
+                'last_started_at'=>(int)$startedAt,
+                'added_count'=>0,
+                'pending_count'=>0,
+                'scanned_product_count'=>0,
+                'request_count'=>0,
+                'error_code'=>'',
+                'message'=>$source.'：正在同步库存',
+                'updated_at'=>(int)$startedAt,
+            ];
+            $row=Db::name('module_ipipd_route_sync')->where('id',self::STATUS_ID)->find();
+            if ($row) {
+                Db::name('module_ipipd_route_sync')->where('id',self::STATUS_ID)->update($values);
+                Db::name('module_ipipd_route_sync')->where('id',self::STATUS_ID)->inc('run_count')->update();
+            } else {
+                Db::name('module_ipipd_route_sync')->insert($values+[
+                    'id'=>self::STATUS_ID,
+                    'last_finished_at'=>0,
+                    'last_success_at'=>0,
+                    'run_count'=>1,
+                ]);
+            }
+        } catch (\Throwable $ignored) {
+            // Status persistence must never block the actual stock refresh.
+        }
+    }
+
+    private static function markFinished(array $result, $startedAt)
+    {
+        try {
+            $finishedAt=time();
+            $state=(string)($result['state'] ?? 'failed');
+            $values=[
+                'state'=>$state,
+                'last_finished_at'=>$finishedAt,
+                'added_count'=>(int)($result['updated'] ?? 0),
+                'pending_count'=>(int)($result['failures'] ?? 0),
+                'scanned_product_count'=>(int)($result['products'] ?? 0),
+                'request_count'=>(int)($result['groups'] ?? 0),
+                'error_code'=>$state==='success'?'':strtoupper($state),
+                'message'=>self::limitMessage((string)($result['message'] ?? '库存同步完成')),
+                'updated_at'=>$finishedAt,
+            ];
+            if ($state==='success') $values['last_success_at']=$finishedAt;
+            $row=Db::name('module_ipipd_route_sync')->where('id',self::STATUS_ID)->find();
+            if ($row) {
+                Db::name('module_ipipd_route_sync')->where('id',self::STATUS_ID)->update($values);
+            } else {
+                Db::name('module_ipipd_route_sync')->insert($values+[
+                    'id'=>self::STATUS_ID,
+                    'last_started_at'=>(int)$startedAt,
+                    'last_success_at'=>$state==='success'?$finishedAt:0,
+                    'run_count'=>1,
+                ]);
+            }
+        } catch (\Throwable $ignored) {
+            // Status persistence must never block the actual stock refresh.
+        }
+    }
+
+    private static function limitMessage($message)
+    {
+        return function_exists('mb_substr')
+            ? mb_substr($message,0,500,'UTF-8')
+            : substr($message,0,1500);
     }
 }

@@ -185,6 +185,7 @@
 
 #ipipd-manager #ipipd-updater,
 #ipipd-manager > #ipipd-route-sync,
+#ipipd-manager > #ipipd-stock-sync,
 #ipipd-manager .ipipd-guide-card { padding: 20px; }
 
 #ipipd-manager .ipipd-card-heading {
@@ -333,7 +334,8 @@
 #ipipd-manager .ipipd-manual-update-status.is-ready { color: #138a62; }
 #ipipd-manager .ipipd-manual-update-status.is-error { color: #b42318; }
 
-#ipipd-manager > #ipipd-route-sync { margin-top: 16px; }
+#ipipd-manager > #ipipd-route-sync,
+#ipipd-manager > #ipipd-stock-sync { margin-top: 16px; }
 #ipipd-manager .ipipd-route-sync-state {
   flex: none;
   padding: 5px 10px;
@@ -411,6 +413,8 @@
 #ipipd-manager .ipipd-route-sync-help ol { margin: 0; padding: 0 34px 8px 42px; color: #607087; font-size: 11px; }
 #ipipd-manager .ipipd-route-sync-help li { margin: 4px 0; }
 #ipipd-manager .ipipd-route-sync-help p { padding: 0 12px 12px; color: #7a889b; font-size: 11px; }
+#ipipd-manager .ipipd-stock-sync-schedule { margin: 12px 0; color: #6c7b90; font-size: 11px; }
+#ipipd-manager .ipipd-stock-sync-actions-row { margin-top: 12px; }
 
 #ipipd-manager button {
   min-height: 36px;
@@ -532,6 +536,7 @@
   #ipipd-manager .ipipd-steps { grid-template-columns: 1fr; }
   #ipipd-manager #ipipd-updater,
   #ipipd-manager > #ipipd-route-sync,
+  #ipipd-manager > #ipipd-stock-sync,
   #ipipd-manager .ipipd-guide-card { padding: 16px; }
   #ipipd-manager .ipipd-sync-note { padding: 12px; }
   #ipipd-manager .ipipd-manual-update-controls { grid-template-columns: 1fr; }
