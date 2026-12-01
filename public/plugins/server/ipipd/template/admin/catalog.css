@@ -112,6 +112,93 @@
   box-shadow: 0 0 0 3px rgba(37, 99, 235, .09);
 }
 
+#ipipd-catalog .ipipd-searchable-select {
+  position: relative;
+  display: block;
+}
+
+#ipipd-catalog .ipipd-searchable-select > select {
+  position: absolute;
+  width: 1px;
+  min-height: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#ipipd-catalog .ipipd-searchable-select > input {
+  padding-right: 36px;
+  cursor: text;
+}
+
+#ipipd-catalog .ipipd-searchable-select > input:disabled {
+  cursor: not-allowed;
+  background: #f2f4f7;
+  color: #98a2b3;
+}
+
+#ipipd-catalog .ipipd-searchable-arrow {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 8px;
+  height: 8px;
+  margin-top: -6px;
+  border-right: 1.5px solid #7b889a;
+  border-bottom: 1.5px solid #7b889a;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+#ipipd-catalog .ipipd-searchable-options {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  max-height: 260px;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid #d5dde8;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(38, 60, 92, .16);
+}
+
+#ipipd-catalog .ipipd-searchable-options[hidden] { display: none; }
+
+#ipipd-catalog .ipipd-searchable-option {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #344054;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#ipipd-catalog .ipipd-searchable-option:hover,
+#ipipd-catalog .ipipd-searchable-option.is-active {
+  background: #eef4ff;
+  color: #1d4ed8;
+}
+
+#ipipd-catalog .ipipd-searchable-option[aria-selected="true"] {
+  background: #e8f0ff;
+  color: #1d4ed8;
+}
+
+#ipipd-catalog .ipipd-searchable-empty {
+  display: block;
+  padding: 10px;
+  color: #98a2b3;
+  font-size: 11px;
+  text-align: center;
+}
+
 #ipipd-catalog .ipipd-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
 #ipipd-catalog .ipipd-actions-primary { padding-top: 15px; border-top: 1px solid #edf0f4; }
 #ipipd-catalog button {

@@ -230,6 +230,139 @@
   const option = (parent, value, label) => {
     const node = document.createElement('option'); node.value = String(value); node.textContent = label; parent.appendChild(node);
   };
+  const searchable = {
+    country: { input: 'country-search', list: 'country-options', active: -1 },
+    city: { input: 'city-search', list: 'city-options', active: -1 }
+  };
+  const closeSearchable = name => {
+    const control = searchable[name];
+    if (!control) return;
+    control.active = -1;
+    element(control.input).setAttribute('aria-expanded', 'false');
+    element(control.input).setAttribute('aria-activedescendant', '');
+    element(control.list).hidden = true;
+  };
+  const syncSearchable = name => {
+    const control = searchable[name];
+    if (!control) return;
+    const select = element(name), input = element(control.input), list = element(control.list);
+    const selected = Array.from(select.children).find(item => String(item.value) === String(select.value));
+    input.disabled = !!select.disabled;
+    input.value = selected && selected.value ? selected.textContent : '';
+    input.placeholder = select.disabled
+      ? '选择接口后可搜索' + (name === 'country' ? '国家 / 地区' : '城市')
+      : (name === 'country' ? '搜索或选择国家 / 地区' : '搜索或选择城市');
+    list.replaceChildren();
+    closeSearchable(name);
+  };
+  const chooseSearchable = (name, choice) => {
+    if (!choice) return;
+    const select = element(name), input = element(searchable[name].input);
+    const value = choice.dataset ? choice.dataset.value : choice.getAttribute('data-value');
+    select.value = value;
+    input.value = value ? choice.textContent : '';
+    closeSearchable(name);
+    if (typeof Event === 'function') {
+      select.dispatchEvent(new Event('input', { bubbles: true }));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+  const renderSearchable = (name, keyword = '') => {
+    const control = searchable[name];
+    const select = element(name), input = element(control.input), list = element(control.list);
+    if (select.disabled) {
+      closeSearchable(name);
+      return;
+    }
+    const query = String(keyword || '').trim().toLocaleLowerCase();
+    const matches = Array.from(select.children).filter(item => {
+      if (!query) return true;
+      return String(item.textContent || '').toLocaleLowerCase().includes(query);
+    });
+    list.replaceChildren();
+    control.active = -1;
+    if (!matches.length) {
+      const empty = document.createElement('span');
+      empty.className = 'ipipd-searchable-empty';
+      empty.textContent = '没有匹配的地区';
+      list.appendChild(empty);
+    }
+    matches.forEach((item, index) => {
+      const choice = document.createElement('span');
+      choice.className = 'ipipd-searchable-option';
+      choice.setAttribute('role', 'option');
+      choice.setAttribute('data-value', String(item.value));
+      choice.dataset.value = String(item.value);
+      choice.setAttribute('aria-selected', String(String(item.value) === String(select.value)));
+      choice.textContent = item.textContent;
+      const choose = event => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        chooseSearchable(name, choice);
+      };
+      choice.addEventListener('mousedown', choose);
+      choice.addEventListener('click', choose);
+      if (index === control.active) choice.className += ' is-active';
+      list.appendChild(choice);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-activedescendant', '');
+  };
+  const moveSearchable = (name, direction) => {
+    const control = searchable[name];
+    const list = element(control.list);
+    const choices = Array.from(list.children).filter(item => item.className && String(item.className).includes('ipipd-searchable-option'));
+    if (!choices.length) return;
+    control.active = direction > 0
+      ? (control.active + 1) % choices.length
+      : (control.active <= 0 ? choices.length - 1 : control.active - 1);
+    choices.forEach((choice, index) => {
+      choice.className = 'ipipd-searchable-option' + (index === control.active ? ' is-active' : '');
+    });
+    const active = choices[control.active];
+    active.setAttribute('id', 'ipipd-' + name + '-option-' + control.active);
+    element(control.input).setAttribute('aria-activedescendant', active.id);
+  };
+  const chooseActiveSearchable = name => {
+    const control = searchable[name];
+    const list = element(control.list);
+    const choices = Array.from(list.children).filter(item => item.className && String(item.className).includes('ipipd-searchable-option'));
+    if (!choices.length) return;
+    const target = control.active >= 0 ? choices[control.active] : choices[0];
+    chooseSearchable(name, target);
+  };
+  Object.entries(searchable).forEach(([name, control]) => {
+    const input = element(control.input);
+    input.addEventListener('focus', () => {
+      if (!input.disabled) renderSearchable(name, '');
+      if (input.value && typeof input.select === 'function') input.select();
+    });
+    input.addEventListener('click', () => {
+      if (!input.disabled) renderSearchable(name, '');
+      if (input.value && typeof input.select === 'function') input.select();
+    });
+    input.addEventListener('input', () => {
+      if (!input.disabled) renderSearchable(name, input.value);
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (element(control.list).hidden) renderSearchable(name, '');
+        moveSearchable(name, 1);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (element(control.list).hidden) renderSearchable(name, '');
+        moveSearchable(name, -1);
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        chooseActiveSearchable(name);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSearchable(name);
+      }
+    });
+    input.addEventListener('blur', () => closeSearchable(name));
+  });
   const pricingLink = (parent, id, label) => {
     if (!/^[1-9][0-9]*$/.test(String(id))) return;
     const link = document.createElement('a');
@@ -249,6 +382,7 @@
       option(element('city'), city.code, city.country_name + '-' + city.name);
     }
     element('city').value = inventoryLocations.cities.some(c => c.code === selected && (!element('country').value || c.country_code === element('country').value)) ? selected : '';
+    syncSearchable('city');
   };
   const clearInventoryFilters = () => {
     inventoryLocations = { countries: [], cities: [] };
@@ -256,6 +390,8 @@
       element(field).replaceChildren(); option(element(field), '', '选择接口后自动加载');
       element(field).value = ''; element(field).disabled = true;
     }
+    syncSearchable('country');
+    syncSearchable('city');
   };
   const populateDirectoryFilters = () => {
     if (!directory) return;
@@ -266,9 +402,11 @@
     for (const item of inventoryLocations.countries) option(element('country'), item.code, item.name || item.code);
     element('country').value = inventoryLocations.countries.some(item => item.code === selectedCountry) ? selectedCountry : '';
     element('country').disabled = !inventoryLocations.countries.length;
+    syncSearchable('country');
     cities();
     element('city').value = inventoryLocations.cities.some(item => item.code === selectedCity && (!element('country').value || item.country_code === element('country').value)) ? selectedCity : '';
     element('city').disabled = !inventoryLocations.cities.length;
+    syncSearchable('city');
     element('directory-summary').textContent = '上游可用地区摘要：' + inventoryLocations.countries.length + ' 个国家 / 地区、' + directoryCities.length + ' 个城市。选择国家或城市后会自动查询全部线路。';
   };
   const loadDirectory = async id => {

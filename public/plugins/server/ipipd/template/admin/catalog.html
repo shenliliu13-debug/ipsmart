@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261125-auto-all-routes-v1" />
+<link rel="stylesheet" href="/plugins/server/ipipd/template/admin/catalog.css?v=20261201-searchable-locations-v2" />
 <section id="ipipd-catalog" class="ipipd-card ipipd-module-card" data-server-id="{$ipipd_server_id|default=0}">
   <div class="ipipd-section-heading">
     <div>
@@ -17,8 +17,22 @@
       <label>上游接口<select id="ipipd-server"><option value="">请选择接口</option></select></label>
       <label>导入到二级商品分组<select id="ipipd-group"><option value="">请选择分组</option></select></label>
       <label>客户中心展示栏目<select id="ipipd-menu"><option value="">请选择栏目</option></select></label>
-      <label>有库存国家 / 地区<select id="ipipd-country" disabled><option value="">选择接口后自动加载</option></select></label>
-      <label>有库存城市（可选）<select id="ipipd-city" disabled><option value="">选择接口后自动加载</option></select></label>
+      <label>有库存国家 / 地区
+        <span class="ipipd-searchable-select">
+          <select id="ipipd-country" tabindex="-1" aria-hidden="true" disabled><option value="">选择接口后自动加载</option></select>
+          <input id="ipipd-country-search" type="text" autocomplete="off" placeholder="选择接口后可搜索国家 / 地区" role="combobox" aria-label="有库存国家 / 地区" aria-autocomplete="list" aria-expanded="false" aria-controls="ipipd-country-options" disabled />
+          <span class="ipipd-searchable-arrow" aria-hidden="true"></span>
+          <span id="ipipd-country-options" class="ipipd-searchable-options" role="listbox" hidden></span>
+        </span>
+      </label>
+      <label>有库存城市（可选）
+        <span class="ipipd-searchable-select">
+          <select id="ipipd-city" tabindex="-1" aria-hidden="true" disabled><option value="">选择接口后自动加载</option></select>
+          <input id="ipipd-city-search" type="text" autocomplete="off" placeholder="选择接口后可搜索城市" role="combobox" aria-label="有库存城市（可选）" aria-autocomplete="list" aria-expanded="false" aria-controls="ipipd-city-options" disabled />
+          <span class="ipipd-searchable-arrow" aria-hidden="true"></span>
+          <span id="ipipd-city-options" class="ipipd-searchable-options" role="listbox" hidden></span>
+        </span>
+      </label>
       <label>ISP 类型（可选）<select id="ipipd-isp"><option value="" selected>全部线路类型</option><option value="2">原生</option><option value="1">广播</option></select></label>
       <label>渠道标签（可选）<select id="ipipd-tag"><option value="" selected>全部渠道标签</option></select></label>
     </div>
@@ -79,4 +93,4 @@
   </details>
   <button id="ipipd-stop" type="button" hidden>停止查询</button>
 </section>
-<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261125-auto-all-routes-v1"></script>
+<script src="/plugins/server/ipipd/template/admin/catalog.js?v=20261201-searchable-locations-v2"></script>

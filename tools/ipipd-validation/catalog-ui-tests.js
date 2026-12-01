@@ -293,6 +293,47 @@ async function preview(p) {
     assert.doesNotMatch(source,/setTimeout\(resolve, 200\)/);
     assert.match(source,/const concurrency = 2/);
   });
+  await test('C21E country and city allow keyboard-friendly text search before selection',async()=>{
+    const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
+    for(const name of ['country','city']) {
+      assert.match(html,new RegExp('id="ipipd-'+name+'-search"[^>]+role="combobox"'));
+      assert.match(html,new RegExp('id="ipipd-'+name+'-options"[^>]+role="listbox"'));
+    }
+    const p=page('complete');await flush();
+    p.get('server').value='7';await p.get('server').listeners.change();
+    const country=p.get('country-search'),countryList=p.get('country-options');
+    assert.equal(country.disabled,false);
+    country.listeners.focus();
+    assert.deepEqual(countryList.children.map(item=>item.textContent),['请选择国家 / 地区','美国','加拿大']);
+    country.value='加';country.listeners.input();
+    assert.deepEqual(countryList.children.map(item=>item.textContent),['加拿大']);
+    countryList.children[0].listeners.mousedown({preventDefault(){}});
+    assert.equal(p.get('country').value,'CAN');
+    assert.equal(country.value,'加拿大');
+    p.get('country').listeners.input();
+    const city=p.get('city-search'),cityList=p.get('city-options');
+    city.listeners.focus();
+    assert.deepEqual(cityList.children.map(item=>item.textContent),['不限城市（当前国家）','加拿大-多伦多']);
+    city.value='多伦';city.listeners.input();
+    assert.deepEqual(cityList.children.map(item=>item.textContent),['加拿大-多伦多']);
+    cityList.children[0].listeners.mousedown({preventDefault(){}});
+    assert.equal(p.get('city').value,'CANTOR');
+    assert.equal(city.value,'加拿大-多伦多');
+    city.value='';city.listeners.input();
+    city.listeners.keydown({key:'ArrowDown',preventDefault(){}});
+    city.listeners.keydown({key:'Enter',preventDefault(){}});
+    assert.equal(p.get('city').value,'', 'keyboard Enter selects the highlighted city option');
+    city.listeners.keydown({key:'ArrowDown',preventDefault(){}});
+    city.listeners.keydown({key:'ArrowDown',preventDefault(){}});
+    city.listeners.keydown({key:'Enter',preventDefault(){}});
+    assert.equal(p.get('city').value,'CANTOR');
+    assert.equal(city.value,'加拿大-多伦多');
+    assert.doesNotMatch(source,/select\.children\.(find|filter)\(/);
+    assert.doesNotMatch(source,/list\.children\.(find|filter)\(/);
+    assert.match(source,/ArrowDown/);
+    assert.match(source,/ArrowUp/);
+    assert.match(source,/aria-activedescendant/);
+  });
   await test('C22 new import sends the reviewed sale price, keeps custom name and shows upstream price',async()=>{
     const p=page('complete');p.behavior.newResource=true;await preview(p);
     const row=p.get('rows').children[0];assert.equal(row.children.length,6);
@@ -530,7 +571,7 @@ async function preview(p) {
   });
   await test('C42 catalog script uses a new cache key after removing legacy controls',async()=>{
     const html=fs.readFileSync(require('node:path').join(__dirname,'../../public/plugins/server/ipipd/template/admin/catalog.html'),'utf8');
-    assert.match(html,/catalog\.js\?v=20261125-auto-all-routes-v1/);
+    assert.match(html,/catalog\.js\?v=20261201-searchable-locations-v2/);
     assert.doesNotMatch(html,/catalog\.js\?v=20261118-line-pricing-v1/);
   });
   await test('C43 one unpriced route is skipped without aborting priced routes',async()=>{
