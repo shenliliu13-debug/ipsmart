@@ -39,7 +39,7 @@ try {
     if($Action -eq 'Stop') {
         foreach($port in @(18731,18732)) {
             foreach($process in (Find-FixtureProcess $phpExe "127.0.0.1:$port")) {
-                if(!$process.CommandLine.Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing to stop it.' }
+                if(!$process.CommandLine.Replace('\','/').Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing to stop it.' }
                 Stop-Process -Id $process.ProcessId
             }
         }
@@ -91,7 +91,7 @@ try {
             # orders queue fulfillment; no worker is started by this script.
             if($Action -eq 'Lines') { $env:IPIPD_FULFILLMENT_ENABLED='1' }
             foreach($process in (Find-FixtureProcess $phpExe '127.0.0.1:18731')) {
-                if(!$process.CommandLine.Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing restart.' }
+                if(!$process.CommandLine.Replace('\','/').Contains("$site/router.php")) { throw 'Unexpected PHP command; refusing restart.' }
                 Stop-Process -Id $process.ProcessId
                 Wait-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
             }
