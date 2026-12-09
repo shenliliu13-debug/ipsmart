@@ -2,9 +2,8 @@
 namespace server\ipipd\logic;
 
 /**
- * Private GitHub Release updater. The token comes from an administrator-saved
- * encrypted runtime file or the PHP-FPM environment. It is never returned to
- * the browser or written to a package.
+ * GitHub Release updater for public and private repositories. A token is
+ * optional and used only when one is already configured for a private repo.
  */
 class UpdateService
 {
@@ -44,33 +43,62 @@ class UpdateService
     }
     private static function token()
     {
-        return UpdateTokenStore::read();
+        try {
+            $token=UpdateTokenStore::read();
+            return is_string($token) && $token!=='' ? $token : null;
+        } catch (\Throwable $error) {
+            return null;
+        }
     }
     private static function request($url,$accept='application/vnd.github+json')
+    {
+        $anonymous=self::requestOnce($url,$accept,null);
+        if ($anonymous['ok']) return $anonymous['body'];
+        $token=self::token();
+        if ($token===null || !in_array($anonymous['code'],[401,403,404,429],true)) {
+            throw new \DomainException(self::requestError($anonymous));
+        }
+        $authorized=self::requestOnce($url,$accept,$token);
+        if ($authorized['ok']) return $authorized['body'];
+        throw new \DomainException(self::requestError($authorized));
+    }
+    private static function requestOnce($url,$accept,$token)
     {
         if (!is_string($url) || !preg_match('#^https://api\.github\.com/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/releases/latest|/releases/assets/[0-9]+)$#D',$url)) {
             throw new \DomainException('GitHub 更新地址无效');
         }
         $assetDownload=($accept==='application/octet-stream'); $ch=curl_init($url); $body='';
+        $headers=['Accept: '.$accept,'User-Agent: IPIPD-IDCsmart-Updater/1.0'];
+        if ($token!==null) $headers[]='Authorization: Bearer '.$token;
         try {
-            curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>['Accept: '.$accept,'Authorization: Bearer '.self::token(),'User-Agent: IPIPD-IDCsmart-Updater/1.0'],CURLOPT_RETURNTRANSFER=>true,
+            curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>$headers,CURLOPT_RETURNTRANSFER=>true,
                 CURLOPT_FOLLOWLOCATION=>!$assetDownload,CURLOPT_MAXREDIRS=>2,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>30]);
             $body=curl_exec($ch); $code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE); $effective=(string)curl_getinfo($ch,CURLINFO_EFFECTIVE_URL);
             if ($assetDownload && in_array($code,[301,302,303,307,308],true)) {
                 $location=(string)curl_getinfo($ch,CURLINFO_REDIRECT_URL); if ($location==='') throw new \DomainException('GitHub 更新下载地址缺失');
-                return self::downloadRedirect($location);
+                return ['ok'=>true,'body'=>self::downloadRedirect($location),'code'=>200,'curl_error'=>0];
             }
             $host=strtolower((string)(parse_url($effective,PHP_URL_HOST)??''));
             if (!in_array($host,['api.github.com','github.com','objects.githubusercontent.com','release-assets.githubusercontent.com'],true)) throw new \DomainException('GitHub 更新重定向地址无效');
+            $curlError=(int)curl_errno($ch);
             if (!is_string($body)) {
-                $error=(int)curl_errno($ch);
-                if ($error===CURLE_OPERATION_TIMEDOUT) throw new \DomainException('连接 GitHub 超时，请稍后重试');
-                if (in_array($error,[CURLE_COULDNT_CONNECT,CURLE_COULDNT_RESOLVE_HOST,CURLE_SSL_CONNECT_ERROR],true)) throw new \DomainException('服务器暂时无法连接 GitHub，请检查网络或 DNS');
-                throw new \DomainException('GitHub 更新查询失败');
+                return ['ok'=>false,'body'=>'','code'=>$code,'curl_error'=>$curlError];
             }
-            if (strlen($body)>self::MAX_PACKAGE || $code!==200) throw new \DomainException('GitHub 更新查询失败');
-            return $body;
+            if ($curlError!==0 || $code!==200 || strlen($body)>self::MAX_PACKAGE) {
+                return ['ok'=>false,'body'=>'','code'=>$code,'curl_error'=>$curlError];
+            }
+            return ['ok'=>true,'body'=>$body,'code'=>$code,'curl_error'=>0];
         } finally { curl_close($ch); }
+    }
+    private static function requestError($result)
+    {
+        $code=(int)$result['code']; $error=(int)$result['curl_error'];
+        if ($code===401) return 'GitHub Token 无权限访问该仓库';
+        if ($code===404) return 'GitHub Release 不存在，或仓库当前不可匿名访问';
+        if ($code===403 || $code===429) return 'GitHub 请求过于频繁，请稍后重试';
+        if ($error===CURLE_OPERATION_TIMEDOUT) return '连接 GitHub 超时，请稍后重试';
+        if (in_array($error,[CURLE_COULDNT_CONNECT,CURLE_COULDNT_RESOLVE_HOST,CURLE_SSL_CONNECT_ERROR],true)) return '服务器暂时无法连接 GitHub，请检查网络或 DNS';
+        return 'GitHub 更新查询失败';
     }
     private static function downloadRedirect($url)
     {

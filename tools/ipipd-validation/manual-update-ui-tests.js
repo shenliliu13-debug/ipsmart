@@ -52,4 +52,14 @@ test('U06 update check always exits its busy state and times out with a message'
   assert.match(updater,/CURLE_OPERATION_TIMEDOUT/);
   assert.match(updater,/连接 GitHub 超时/);
 });
+test('U07 public GitHub releases update without an administrator token',()=>{
+  assert.match(html,/公开仓库无需 Token/);
+  assert.doesNotMatch(html,/GitHub 私有仓库只读 Token/);
+  assert.doesNotMatch(html,/update\/token/);
+  assert.match(updater,/self::requestOnce\(\$url,\$accept,null\)/);
+  assert.match(updater,/\$token=self::token\(\)/);
+  assert.match(updater,/if \(\$token!==null\) \$headers\[\]='Authorization: Bearer '/);
+  assert.match(updater,/in_array\(\$anonymous\['code'\],\[401,403,404,429\],true\)/);
+  assert.match(updater,/self::requestOnce\(\$url,\$accept,\$token\)/);
+});
 console.log('MANUAL UPDATE UI RESULT passed='+passed+' failed=0');

@@ -211,49 +211,6 @@
 
 #ipipd-manager .ipipd-card-lead { min-height: 44px; color: #66758a; }
 
-#ipipd-manager .ipipd-token-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 14px 0;
-  padding: 10px 12px;
-  border: 1px solid #e7ebf1;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-#ipipd-manager #ipipd-token-status { color: #66758a; font-size: 12px; overflow-wrap: anywhere; }
-#ipipd-manager #ipipd-token-status.is-ready { color: #138a62; }
-#ipipd-manager #ipipd-token-status.is-error { color: #b42318; }
-
-#ipipd-manager .ipipd-token-editor {
-  margin: 12px 0;
-  padding: 15px;
-  border: 1px solid #dfe6f0;
-  border-radius: 11px;
-  background: #fbfcfe;
-}
-
-#ipipd-manager .ipipd-token-editor label { display: block; margin-bottom: 7px; color: #344054; font-weight: 650; }
-
-#ipipd-manager .ipipd-token-editor input {
-  width: 100%;
-  max-width: 620px;
-  height: 40px;
-  padding: 8px 11px;
-  border: 1px solid #cfd8e5;
-  border-radius: 8px;
-  background: #fff;
-  color: #172033;
-  font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
-  outline: none;
-}
-
-#ipipd-manager .ipipd-token-editor input:focus { border-color: #7da5ef; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
-#ipipd-manager .ipipd-token-editor p { margin: 7px 0 11px; color: #7a889b; font-size: 11px; }
-#ipipd-manager .ipipd-token-actions,
 #ipipd-manager .ipipd-button-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
 #ipipd-manager .ipipd-manual-update {

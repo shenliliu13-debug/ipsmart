@@ -54,8 +54,8 @@ try {
 
     $version=routeSyncWebHttp('GET','/gkctlrjs/v1/ipipd/version',$jwt);
     routeSyncWebCheck(
-        'installed module is v0.3.54',
-        ($version['json']['status']??0)===200 && ($version['json']['data']['version']??'')==='0.3.54'
+        'installed module is v0.3.55',
+        ($version['json']['status']??0)===200 && ($version['json']['data']['version']??'')==='0.3.55'
     );
 
     $status=routeSyncWebHttp('GET','/gkctlrjs/v1/ipipd/route-sync/status',$jwt);
