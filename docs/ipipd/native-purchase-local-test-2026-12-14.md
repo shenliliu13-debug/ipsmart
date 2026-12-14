@@ -4,30 +4,22 @@
 
 ## 本地预览
 
-在已安装相应模块文件的隔离站点验证，核心设置显示 10.7.5，购物车与客户中心均使用默认主题。仅为本地 PHP 进程指定商品 30 和 31。
+在已安装相应模块文件的隔离站点验证，核心设置显示 10.7.5，购物车与客户中心均使用默认主题。使用商品 30、31 和后续重新导入的商品 105。
 
 - [美国纽约](http://127.0.0.1:18731/cart/goods.htm?id=30) 用于切换线路和指定网段。上游库存变化会影响可选线路及网段列表。
 - [加拿大多伦多](http://127.0.0.1:18731/cart/goods.htm?id=31) 用于数量、优惠码和两条结算路径验证。
 
 IPD 的 `clientProductConfigOption()` 调用 IDCsmart 的 `ModuleLogic::moduleDefaultView()`，由核心为 `ipipd` 选择购物车主题模板。默认入口是 `template/cart/pc/default/goods.html`，移动端默认模板复用同一份响应式布局。IPD 提供地区、线路、网段、库存和单价，在底栏使用站点已有的数量控件、优惠码及自定义字段组件，调用魔方报价、购物车与结算接口。底栏的布局与参数绑定属于 IPD。没有引入 DCIM 或通用商品的模板、样式和专用接口，也没有修改魔方核心或第三方主题。
 
-### 启用和回退
+### 模板选择与回退
 
-本地站点先同步模块变更，再在开发目录用 PowerShell 重启隔离 PHP。以下命令只用于现有本地测试环境。
+本地站点同步模块变更后，在开发目录用 PowerShell 重启隔离 PHP：
 
 ```powershell
-$env:IPIPD_NATIVE_PURCHASE_PRODUCTS = '30,31'
 & ./tools/ipipd-validation/local-web.ps1 -Action Reset
 ```
 
-要恢复原购买区，清除变量并重启该测试进程。
-
-```powershell
-Remove-Item Env:IPIPD_NATIVE_PURCHASE_PRODUCTS -ErrorAction SilentlyContinue
-& ./tools/ipipd-validation/local-web.ps1 -Action Reset
-```
-
-默认关闭新界面。未列入预览的商品、后台代客下单、缺少原生加载方法、未经验证且没有 IPD 专用模板的主题，均使用原有 IPD 订购表单。若浏览器无法加载底栏脚本，同样保留原表单。开关只控制界面，服务端库存和报价校验独立生效。
+所有有效 IPD 商品默认使用当前主题对应的原生购买模板，不再维护商品 ID 白名单。后台代客下单、无效商品 ID、缺少原生加载方法、未经验证且没有 IPD 专用模板的主题，均使用原有 IPD 订购表单。若浏览器无法加载底栏脚本，同样保留原表单。模板选择只控制界面，服务端库存和报价校验独立生效。
 
 ## 检查结果
 
@@ -104,7 +96,7 @@ Remove-Item Env:IPIPD_SAND_PURCHASE
 Remove-Item Env:IPIPD_HTTP_PROXY
 ```
 
-浏览器检查使用 `node tools/ipipd-validation/sand-current-web-tests.js`。脚本需要商品 105 位于 `IPIPD_NATIVE_PURCHASE_PRODUCTS`，并通过 `NODE_PATH` 加载本机 Playwright。
+浏览器检查使用 `node tools/ipipd-validation/sand-current-web-tests.js`。脚本使用商品 105，并通过 `NODE_PATH` 加载本机 Playwright；不再需要配置 `IPIPD_NATIVE_PURCHASE_PRODUCTS`。
 
 ## 第四轮 · A7 优惠码与支付交付
 
@@ -159,7 +151,7 @@ Remove-Item Env:IPIPD_HTTP_PROXY
 - `public/plugins/server/ipipd/template/cart/pc/cra1/goods.css`
 - `public/plugins/server/ipipd/template/cart/mobile/cra1/goods.html`
 
-CRA1 的官方购物车页面会异步加载模块配置内容。专用模板存在时，`moduleDefaultView()` 返回 CRA1 路径并挂载原生底栏；模板缺失、非预览商品、后台代客下单或脚本加载失败时仍回退旧 IPD 购买区。没有覆盖 CRA1 主题文件，也没有修改魔方核心。
+CRA1 的官方购物车页面会异步加载模块配置内容。专用模板存在时，`moduleDefaultView()` 返回 CRA1 路径并挂载原生底栏；模板缺失、后台代客下单或脚本加载失败时仍回退旧 IPD 购买区。没有覆盖 CRA1 主题文件，也没有修改魔方核心。
 
 ### 实测结果
 

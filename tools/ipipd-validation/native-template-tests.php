@@ -26,9 +26,8 @@ function expectTemplate($name, $id, $path) {
 }
 
 $legacy = 'template/client/order.html';
-putenv('IPIPD_NATIVE_PURCHASE_PRODUCTS=30,31');
 expectTemplate('Default PC checkout',31,'template/cart/pc/default/goods.html');
-expectTemplate('Outside preview group',42,$legacy);
+expectTemplate('Any valid product uses the native template',42,'template/cart/pc/default/goods.html');
 $mobile = true;
 expectTemplate('Default mobile checkout',30,'template/cart/mobile/default/goods.html');
 $themes['cart_theme_mobile'] = 'missing_ipd_fixture';
@@ -44,5 +43,4 @@ $themes['cart_theme'] = 'default';
 $admin = true;
 expectTemplate('Admin order iframe',31,$legacy);
 $admin = false;
-putenv('IPIPD_NATIVE_PURCHASE_PRODUCTS');
-expectTemplate('Preview disabled',31,$legacy);
+expectTemplate('Invalid product falls back',0,$legacy);

@@ -15,8 +15,7 @@ final class NativePurchase
             'ipipd_default_cart_template' => dirname(__DIR__).'/template/cart/pc/default/goods.html',
         ];
         $fallback = ['template' => $legacy, 'vars' => $vars];
-        $ids = array_map('trim', explode(',', (string)getenv('IPIPD_NATIVE_PURCHASE_PRODUCTS')));
-        if ($productId < 1 || !in_array((string)$productId, $ids, true)) return $fallback;
+        if ($productId < 1) return $fallback;
         try {
             // Admin order iframes use a separate purchase flow.
             if (request()->param('flag') === 'true' || !method_exists(ModuleLogic::class, 'moduleDefaultView')) {
