@@ -7,22 +7,29 @@ use server\ipipd\lib\ProductGroup;
 /** Native cart contract. New purchases and renewals use the native product price. */
 class CartQuote
 {
+    const MAX_BATCH_QUANTITY = 20;
+
     public function calculate(array $params)
     {
-        // Native product visibility and price are the sales controls. Fulfillment,
-        // inventory, credential-encryption and upstream availability apply only
-        // later, so they must never block adding to the cart or paying a valid bill.
+        // Native product visibility and price remain the sales controls. A fresh
+        // local stock count rejects a known-short batch before an order exists;
+        // credential checks and procurement stay in the paid fulfillment worker.
         $id=$params['product']['id'] ?? null;
         $qty=$params['qty'] ?? null;
         $days=$params['custom']['days'] ?? null;
         $scene=$params['scene'] ?? 'buy';
+        $quantityValid=(is_int($qty)||is_string($qty)) &&
+            preg_match('/^[1-9][0-9]?$/D',(string)$qty) &&
+            (int)$qty<=self::MAX_BATCH_QUANTITY;
         if (!is_scalar($id) || !preg_match('/^[1-9][0-9]{0,9}$/D',(string)$id) ||
-            !in_array($qty,[1,'1'],true) || ($days!==null && !in_array($days,[30,60,90,'30','60','90'],true)) ||
-            !in_array($scene,['buy','cal_price'],true)) { throw new \DomainException('仅支持每次一个实例的新购'); }
+            !$quantityValid || ($days!==null && !in_array($days,[30,60,90,'30','60','90'],true)) ||
+            !in_array($scene,['buy','cal_price'],true)) {
+            throw new \DomainException('购买数量必须为 1-20 的整数');
+        }
+        $quantity=(int)$qty;
         $productId=(int)$id;
-        // Inventory refresh is best-effort. A cached sold-out state must not make
-        // cart construction fail, and an upstream outage must not block checkout
-        // for an already published local product.
+        // Inventory refresh is best-effort. An upstream outage retains the last
+        // successful local count instead of inventing availability.
         try { StockSync::refreshProduct($productId); } catch (\Throwable $e) {}
         $product=Db::name('product')->where('id',$productId)->find();
         $mapping=Db::name('module_ipipd_product')->where('product_id',$productId)->find();
@@ -54,12 +61,15 @@ class CartQuote
             // Profit percentage is calculated from the selected route's own
             // cost. ProductPricing still validates the native product cycle.
             $price=ProductGroup::salePriceForVariant($mappingResource,$variantKey,$price);
+            $availableCount=(int)($variant['available_count'] ?? 0);
         } else {
             foreach (['businessType','ispType','tag'] as $field) {
                 if(!array_key_exists($field,$mappingResource))throw new \DomainException('IPIPD 商品资源映射无效');
             }
             $lineTag=$mappingResource['tag']; $ispType=(int)$mappingResource['ispType'];
             $selectedResource=$mappingResource;
+            $availableCount=array_key_exists('available_count',$mapping) && $mapping['available_count']!==null
+                ? (int)$mapping['available_count'] : null;
         }
         $cidr='';
         if (!$variantKey && array_key_exists('ipipd_isp_type',$custom)) {
@@ -79,6 +89,9 @@ class CartQuote
         $lineTag=CatalogRules::code($lineTag);
         if ($cidr!=='' && !preg_match('/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/D',$cidr)) {
             throw new \DomainException('网段配置参数无效');
+        }
+        if ($availableCount!==null && $availableCount<$quantity) {
+            throw new \DomainException('库存不足，当前线路仅剩 '.max(0,$availableCount).' 个');
         }
         $selected=['tag'=>$lineTag,'line_id'=>'','cidr'=>$cidr];
         // Deliberately omit discount: returning a zero-valued module discount

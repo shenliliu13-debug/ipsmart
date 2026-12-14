@@ -87,26 +87,83 @@ $test('G04: invalid site currency fails during pre-payment capture and rolls bac
         eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
     } finally { $GLOBALS['ipipd_native_config']['currency_code']='CNY'; cartCleanupP(); }
 });
-$test('G05: native cart edit recomputes cycle; quantity-only edit cannot bypass single-instance settlement',function () {
+$test('G05: native cart quantity 2 creates two independent hosts at the unit price',function () {
     $cart=cartFixtureP();
     try {
         eqP($cart->createCart(cartInputP())['status'],200);
         eqP($cart->updateCart(array_merge(cartInputP(90),['position'=>0]))['status'],200);
-        eqP($cart->updateCartQty(['position'=>0,'qty'=>2])['status'],200); $before=countsCartP();
-        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
-        eqP($cart->updateCartQty(['position'=>0,'qty'=>1])['status'],200);
-        $r=$cart->settle([0]); eqP($r['status'],200); eqP($r['data']['amount'],'56.00');
-        $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$r['data']['host_ids'][0])->find();
-        eqP(json_decode($snapshot['payload'],true)['days'],90);
+        eqP($cart->updateCartQty(['position'=>0,'qty'=>2])['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
+        eqP($r['data']['amount'],'112.00'); eqP(count($r['data']['host_ids']),2);
+        foreach ($r['data']['host_ids'] as $h) {
+            eqP(\think\facade\Db::name('host')->where('id',$h)->value('first_payment_amount'),'56.00');
+            $snapshot=\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->find();
+            $payload=json_decode($snapshot['payload'],true);
+            eqP($payload['days'],90); eqP($payload['unit_price'],'56.00');
+        }
     } finally { cartCleanupP(); }
 });
-$test('G06: repeated add merges natively, but merged quantity cannot result in unapproved procurement',function () {
+$test('G05A: quantity must be a whole number from 1 through 20',function () {
+    $cart=cartFixtureP();
+    try {
+        eqP($cart->createCart(cartInputP())['status'],200);
+        foreach ([0,1.5,21] as $qty) {
+            eqP($cart->updateCartQty(['position'=>0,'qty'=>$qty])['status'],200);
+            $before=countsCartP(); $r=$cart->settle([0]);
+            eqP($r['status'],400); eqP(strpos($r['msg'],'1-20')!==false,true); eqP(countsCartP(),$before);
+        }
+    } finally { cartCleanupP(); }
+});
+$test('G05B: known insufficient stock rejects the whole multi-instance checkout before creating records',function () {
+    $cart=cartFixtureP();
+    $server=\think\facade\Db::name('server')->where('id',5)->find();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0,'qty'=>100]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>19]);
+        \think\facade\Db::name('server')->where('id',5)->update(['url'=>'http://127.0.0.1:1']);
+        $before=countsCartP();
+        $r=$cart->createCart(array_merge(cartInputP(),['qty'=>20]));
+        eqP($r['status'],400); eqP(strpos($r['msg'],'仅剩 19 个')!==false,true); eqP(countsCartP(),$before);
+    } finally {
+        \think\facade\Db::name('server')->where('id',5)->update(['url'=>$server['url']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
+        cartCleanupP();
+    }
+});
+$test('G05C: maximum quantity 20 creates twenty independent host snapshots',function () {
+    $cart=cartFixtureP();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0,'qty'=>100]);
+        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>20]))['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
+        eqP($r['data']['amount'],'400.00'); eqP(count($r['data']['host_ids']),20);
+        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$r['data']['order_id'])->count(),20);
+    } finally { cartCleanupP(); }
+});
+$test('G06: repeated add merges to quantity 2 and fulfills two independent upstream purchases',function () use ($service,$clock) {
     $cart=cartFixtureP();
     try {
         eqP($cart->createCart(cartInputP())['status'],200); eqP($cart->createCart(cartInputP())['status'],200);
         $stored=json_decode(\think\facade\Db::name('cart')->where('client_id',7)->value('data'),true);
-        eqP(count($stored),1); eqP($stored[0]['qty'],2); $before=countsCartP();
-        eqP($cart->settle([0])['status'],400); eqP(countsCartP(),$before);
+        eqP(count($stored),1); eqP($stored[0]['qty'],2);
+        $upstreamBefore=(int)\think\facade\Db::name('fake_upstream')->count();
+        $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
+        eqP($r['data']['amount'],'40.00'); eqP(count($r['data']['host_ids']),2);
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])->count(),0);
+        $o=$r['data']['order_id']; $GLOBALS['ipipd_native_purchase_service']=$service;
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        eqP((new \app\common\model\OrderModel())->processPaidOrder($o),true);
+        foreach ($r['data']['host_ids'] as $h) {
+            eqP(stateP($h),'ready'); $service->step($h); pollsP($service,$clock,$h); eqP(stateP($h),'delivered');
+        }
+        $operations=\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])->select()->toArray();
+        eqP(count($operations),2); eqP(count(array_unique(array_column($operations,'external_no'))),2);
+        $rows=\think\facade\Db::name('fake_upstream')->select()->toArray();
+        eqP(count($rows)-$upstreamBefore,2);
+        foreach (array_slice($rows,$upstreamBefore) as $row) {
+            eqP(json_decode($row['response'],true)['order']['quantity'],1);
+        }
     } finally { cartCleanupP(); }
 });
 $test('G07: afterSettle fallback captures when the after_host_create listener is unavailable',function () {

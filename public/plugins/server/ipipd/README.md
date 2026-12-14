@@ -1,4 +1,4 @@
-# IPIPD Server 模块 · v0.3.55 开发预览
+# IPIPD Server 模块 · v0.3.56
 
 2026-12-09 GitHub 公开仓库免 Token 更新：仓库改为公开后，后台“检查更新”先匿名读取最新 GitHub Release，下载公开 ZIP 时按 SHA256 校验。只有匿名访问私有 Release 失败时才用已保存的旧 Token 重试，因此失效旧 Token 不会挡住公开仓库。后台不再显示 Token 配置入口，旧配置接口仅为私有仓库兼容保留。
 

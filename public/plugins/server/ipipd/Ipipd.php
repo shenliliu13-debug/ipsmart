@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPD','version'=>'0.3.55']; }
+    public function metaData() { return ['display_name'=>'IPD','version'=>'0.3.56']; }
     public function afterCreateFirstServer() {
         Schema::install();
         \server\ipipd\logic\PurchaseSchema::install();
@@ -103,6 +103,9 @@ class Ipipd
         catch (\Throwable $e) {
             $message=preg_replace('/[\x00-\x1f\x7f]/',' ', (string)$e->getMessage());
             error_log('IPIPD quote rejected: '.substr($message,0,240));
+            if ($e instanceof \DomainException && trim($message)!=='') {
+                return ['status'=>400,'msg'=>substr(trim($message),0,240)];
+            }
             return ['status'=>400,'msg'=>'商品暂不可购买，或不满足当前计费条件'];
         }
     }

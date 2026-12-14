@@ -29,11 +29,12 @@ foreach (['missing','null','conflicting_isp','conflicting_autorenew','wrong_prox
         if (in_array($kind,['missing','null'],true)) { eqP(\think\facade\Db::name('module_ipipd_operation')->where('host_id',$h)->value('last_code'),'AUTORENEW_UNVERIFIED'); }
     });
 }
-$test('F23: native cart quote ignores upstream stock while keeping visibility, price and quantity checks',function () {
+$test('F23: native cart quote uses the retained route stock for whole-batch availability checks',function () {
     $module=new \server\ipipd\Ipipd();
     $params=['product'=>['id'=>5,'rel_id'=>999],'custom'=>['days'=>60,'price'=>'0.01','cityCode'=>'FORGED'],'qty'=>1,'scene'=>'buy'];
     putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
     $original=\think\facade\Db::name('product')->where('id',5)->find();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
     \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'stock_control'=>1,'qty'=>10]);
     try {
         $r=$module->cartCalculatePrice($params); eqP($r['status'],200); eqP($r['data']['price'],'38.00'); eqP($r['data']['duration'],5184000); eqP($r['data']['preview'],[]);
@@ -41,16 +42,19 @@ $test('F23: native cart quote ignores upstream stock while keeping visibility, p
             $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['data']['price'],$price);
         }
         $p=$params; $p['scene']='cal_price'; eqP($module->cartCalculatePrice($p)['status'],200);
-        foreach ([['qty',2],['qty',1.0],['scene','renew']] as $edit) { $p=$params; $p[$edit[0]]=$edit[1]; eqP($module->cartCalculatePrice($p)['status'],400); }
+        $p=$params; $p['qty']=2; eqP($module->cartCalculatePrice($p)['status'],200);
+        foreach ([['qty',1.0],['qty',21],['scene','renew']] as $edit) { $p=$params; $p[$edit[0]]=$edit[1]; eqP($module->cartCalculatePrice($p)['status'],400); }
         foreach ([0,31,'30.0',[],true] as $days) { $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['status'],400); }
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>1]); eqP($module->cartCalculatePrice($params)['status'],400);
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'qty'=>0]);
         eqP($module->cartCalculatePrice($params)['status'],200);
-        $p=$params; $p['qty']=2; eqP($module->cartCalculatePrice($p)['status'],400);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>1]);
+        $p=$params; $p['qty']=2; $r=$module->cartCalculatePrice($p); eqP($r['status'],400); eqP(strpos($r['msg'],'仅剩 1 个')!==false,true);
         $p=$params; $p['scene']='renew'; eqP($module->cartCalculatePrice($p)['status'],400);
         \think\facade\Db::name('product')->where('id',5)->update(['qty'=>10]);
     } finally {
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>$original['hidden'],'stock_control'=>$original['stock_control'],'qty'=>$original['qty']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
         putenv('IPIPD_FULFILLMENT_ENABLED'); putenv('IPIPD_CREDENTIAL_KEY');
     }
 });
