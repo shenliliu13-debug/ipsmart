@@ -42,8 +42,12 @@ $test('F23: native cart quote uses the retained route stock for whole-batch avai
             $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['data']['price'],$price);
         }
         $p=$params; $p['scene']='cal_price'; eqP($module->cartCalculatePrice($p)['status'],200);
-        $p=$params; $p['qty']=2; eqP($module->cartCalculatePrice($p)['status'],200);
-        foreach ([['qty',1.0],['qty',21],['scene','renew']] as $edit) { $p=$params; $p[$edit[0]]=$edit[1]; eqP($module->cartCalculatePrice($p)['status'],400); }
+        foreach ([2,21,100] as $quantity) { $p=$params; $p['qty']=$quantity; eqP($module->cartCalculatePrice($p)['status'],200); }
+        $p=$params; $p['qty']=101; $r=$module->cartCalculatePrice($p); eqP($r['status'],400); eqP(strpos($r['msg'],'仅剩 100 个')!==false,true);
+        foreach ([1.0,0,-1,2147483648,'2.5',true] as $quantity) {
+            $p=$params; $p['qty']=$quantity; $r=$module->cartCalculatePrice($p); eqP($r['status'],400); eqP(strpos($r['msg'],'正整数')!==false,true);
+        }
+        $p=$params; $p['scene']='renew'; eqP($module->cartCalculatePrice($p)['status'],400);
         foreach ([0,31,'30.0',[],true] as $days) { $p=$params; $p['custom']['days']=$days; eqP($module->cartCalculatePrice($p)['status'],400); }
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>1]); eqP($module->cartCalculatePrice($params)['status'],400);
         \think\facade\Db::name('product')->where('id',5)->update(['hidden'=>0,'qty'=>0]);

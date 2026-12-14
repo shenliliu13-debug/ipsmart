@@ -103,14 +103,14 @@ $test('G05: native cart quantity 2 creates two independent hosts at the unit pri
         }
     } finally { cartCleanupP(); }
 });
-$test('G05A: quantity must be a whole number from 1 through 20',function () {
+$test('G05A: quantity must be a positive system-supported integer',function () {
     $cart=cartFixtureP();
     try {
         eqP($cart->createCart(cartInputP())['status'],200);
-        foreach ([0,1.5,21] as $qty) {
+        foreach ([0,1.5,2147483648] as $qty) {
             eqP($cart->updateCartQty(['position'=>0,'qty'=>$qty])['status'],200);
             $before=countsCartP(); $r=$cart->settle([0]);
-            eqP($r['status'],400); eqP(strpos($r['msg'],'1-20')!==false,true); eqP(countsCartP(),$before);
+            eqP($r['status'],400); eqP(strpos($r['msg'],'正整数')!==false,true); eqP(countsCartP(),$before);
         }
     } finally { cartCleanupP(); }
 });
@@ -131,15 +131,58 @@ $test('G05B: known insufficient stock rejects the whole multi-instance checkout 
         cartCleanupP();
     }
 });
-$test('G05C: maximum quantity 20 creates twenty independent host snapshots',function () {
+$test('G05C: route inventory 999 permits 999 independent host snapshots',function () {
     $cart=cartFixtureP();
+    $server=\think\facade\Db::name('server')->where('id',5)->find();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
     try {
         \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0,'qty'=>100]);
-        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>20]))['status'],200);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>999]);
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>0]);
+        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>999]))['status'],200);
         $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
-        eqP($r['data']['amount'],'400.00'); eqP(count($r['data']['host_ids']),20);
-        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$r['data']['order_id'])->count(),20);
-    } finally { cartCleanupP(); }
+        eqP($r['data']['amount'],'19980.00'); eqP(count($r['data']['host_ids']),999);
+        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$r['data']['order_id'])->count(),999);
+    } finally {
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>$server['status']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
+        cartCleanupP();
+    }
+});
+$test('G05D: paid dispatch handles ten hosts immediately and leaves the rest to the scheduler',function () use ($service,$clock) {
+    $cart=cartFixtureP();
+    $server=\think\facade\Db::name('server')->where('id',5)->find();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0,'qty'=>100]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>12]);
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>0]);
+        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>12]))['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>$server['status']]);
+        $o=$r['data']['order_id'];
+        \think\facade\Db::name('order')->where('id',$o)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        eqP($service->paid($o),12);
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])->count(),12,'queued operations');
+        eqP((int)\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$o)->count(),12,'order snapshots');
+        eqP(\server\ipipd\logic\PurchaseRuntime::enabled(),true,'fulfillment enabled before dispatch');
+        eqP(\server\ipipd\logic\PurchaseRuntime::dispatchPaid($o,$service),10);
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])
+            ->where('attempts',1)->count(),10);
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])
+            ->where('attempts',0)->where('state','ready')->count(),2);
+        $service->tick();
+        $clock->now+=200;
+        $service->tick();
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])
+            ->where('state','ready')->count(),0);
+        eqP((int)\think\facade\Db::name('module_ipipd_operation')->whereIn('host_id',$r['data']['host_ids'])
+            ->where('state','delivered')->count(),12);
+    } finally {
+        \think\facade\Db::name('server')->where('id',5)->update(['status'=>$server['status']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
+        cartCleanupP();
+    }
 });
 $test('G06: repeated add merges to quantity 2 and fulfills two independent upstream purchases',function () use ($service,$clock) {
     $cart=cartFixtureP();

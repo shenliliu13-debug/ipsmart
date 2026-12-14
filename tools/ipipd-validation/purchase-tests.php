@@ -568,7 +568,7 @@ $test('F19: notification queue acknowledgment is dispatched once; ambiguous fail
     $notifier->dispatch($sender); $notifier->dispatch($sender); eqP($calls,2);
     eqP(Db::name('module_ipipd_outbox')->where('host_id',$h)->value('state'),'uncertain');
 });
-$test('F20: explicit fulfillment pause loads hooks without purchase side effects',function () {
+$test('F20: explicit fulfillment pause loads hooks without purchase side effects',function () use ($manager) {
     putenv('IPIPD_FULFILLMENT_ENABLED=0'); putenv('IPIPD_PURCHASE_WRITES_ENABLED');
     $previous=\think\Container::getInstance();
     $app=new \think\App('D:/ipipd-local-validation-runtime/empty-fixture-app');

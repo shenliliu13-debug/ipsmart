@@ -104,10 +104,12 @@ class PurchaseRuntime
         if (!self::enabled()) { return 0; }
         try {
             $service=$injectedService ?: self::service();
-            $ids=Db::name('module_ipipd_operation')->alias('o')
-                ->join('module_ipipd_snapshot s','s.host_id=o.host_id')
-                ->where('s.order_id',$orderId)->column('o.host_id');
+            $ids=Db::name('module_ipipd_snapshot')->where('order_id',$orderId)
+                ->limit(10)->column('host_id');
+            $started=microtime(true);
+            $processed=0;
             foreach ($ids as $hostId) {
+                if (microtime(true)-$started>40) { break; }
                 try {
                     $service->step((int)$hostId);
                     $op=Db::name('module_ipipd_operation')->where('host_id',$hostId)->find();
@@ -126,8 +128,9 @@ class PurchaseRuntime
                 } catch (\Throwable $e) {
                     error_log('IPIPD immediate fulfillment needs retry; inspect the durable operation state.');
                 }
+                $processed++;
             }
-            return count($ids);
+            return $processed;
         } catch (\Throwable $e) {
             error_log('IPIPD immediate fulfillment unavailable; the paid order remains queued.');
             return 0;

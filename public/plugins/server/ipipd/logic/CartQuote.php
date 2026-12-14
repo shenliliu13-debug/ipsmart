@@ -7,8 +7,6 @@ use server\ipipd\lib\ProductGroup;
 /** Native cart contract. New purchases and renewals use the native product price. */
 class CartQuote
 {
-    const MAX_BATCH_QUANTITY = 20;
-
     public function calculate(array $params)
     {
         // Native product visibility and price remain the sales controls. A fresh
@@ -19,12 +17,12 @@ class CartQuote
         $days=$params['custom']['days'] ?? null;
         $scene=$params['scene'] ?? 'buy';
         $quantityValid=(is_int($qty)||is_string($qty)) &&
-            preg_match('/^[1-9][0-9]?$/D',(string)$qty) &&
-            (int)$qty<=self::MAX_BATCH_QUANTITY;
+            preg_match('/^[1-9][0-9]{0,9}$/D',(string)$qty) &&
+            (int)$qty<=2147483647;
         if (!is_scalar($id) || !preg_match('/^[1-9][0-9]{0,9}$/D',(string)$id) ||
             !$quantityValid || ($days!==null && !in_array($days,[30,60,90,'30','60','90'],true)) ||
             !in_array($scene,['buy','cal_price'],true)) {
-            throw new \DomainException('购买数量必须为 1-20 的整数');
+            throw new \DomainException('购买数量必须为正整数且在系统支持范围内');
         }
         $quantity=(int)$qty;
         $productId=(int)$id;
