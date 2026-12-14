@@ -24,3 +24,7 @@
 ## 安装资产
 
 文件名：`ipipd-0.3.56.zip`
+
+SHA-256：`A3AEE4B009773DB5A164137E91AB01462FB30395824111B139C9ABDF40464BF0`
+
+GitHub Release：https://github.com/shenliliu13-debug/ipsmart/releases/tag/v0.3.56
