@@ -29,6 +29,7 @@ class ProductOptionsController extends BaseController
                 throw new \DomainException('商品尚未发布或计费配置不支持');
             }
             StockSync::refreshProduct((int)$id);
+            $mapping=Db::name('module_ipipd_product')->where('product_id',(int)$id)->find();
             $product=Db::name('product')->where('id',(int)$id)->find();
             if (!$product) throw new \DomainException('商品暂不可用');
             $resource=json_decode($mapping['resource'],true);
@@ -36,11 +37,10 @@ class ProductOptionsController extends BaseController
             $grouped=ProductGroup::isGrouped($resource);
             $required=$grouped?['countryCode','cityCode']:['countryCode','cityCode','businessType','ispType','tag'];
             foreach($required as $field)if(!array_key_exists($field,$resource))throw new \DomainException('商品配置无效');
-            $cacheKey='ipipd_public_options_v1_'.hash('sha256',(int)$id."\n".$mapping['resource']."\n".(string)($product['update_time']??''));
-            $options=Cache::get($cacheKey);
+            $cacheKey=\server\ipipd\logic\NetworkStock::key($mapping, $product);
             $client=null;
             try { $client=ServerProvider::client((int)$mapping['server_id']); } catch (\Throwable $ignored) {}
-            $ispTypes=Cache::get($cacheKey.'_isp_types');
+            $ispTypes=Cache::get($cacheKey);
             if (!is_array($ispTypes)) {
                 $ispTypes=[];
                 if($grouped) {
@@ -92,7 +92,7 @@ class ProductOptionsController extends BaseController
                         }
                     }
                 }
-                Cache::set($cacheKey.'_isp_types',$ispTypes,30);
+                Cache::set($cacheKey,$ispTypes,30);
             }
             $defaultIsp=$grouped?(int)($ispTypes[0]['isp_type'] ?? 2):(int)$resource['ispType'];
             $defaultType=null;
@@ -124,7 +124,7 @@ class ProductOptionsController extends BaseController
             $ispType=(int)$defaultIsp;
             $defaultTag=$grouped?(string)($options[0]['tag'] ?? 'NONE'):CatalogRules::code($resource['tag']);
             return json(['status'=>200,'msg'=>'线路读取成功','data'=>['product_id'=>(int)$id,
-                'product_name'=>(string)$product['name'],'city_code'=>$resource['cityCode'],
+                'product_name'=>(string)$product['name'],'cycle'=>(string)$product['cycle'],'city_code'=>$resource['cityCode'],
                 'country_code'=>$resource['countryCode'],'country_name'=>$region['country_name'],
                 'currency_code'=>(string)configuration('currency_code'),
                 'city_name'=>$region['city_name'],'isp_type'=>$ispType,

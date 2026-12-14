@@ -153,6 +153,9 @@ class StockSync
                         $queryCache[$cacheKey]=self::countsForQuery($server,$query,(bool)$force);
                     }
                     $counts=$queryCache[$cacheKey];
+                    // A cached request failure or a concurrent refresh returns
+                    // null. It is not an authoritative empty inventory result.
+                    if (!is_array($counts)) throw new \RuntimeException('Stock temporarily unavailable');
                     $variantKey=$variant['key'];
                     if($variantKey===null) {
                         $variantKey=ProductGroup::variantKey($serverId,$country,$city,

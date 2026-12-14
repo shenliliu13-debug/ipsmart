@@ -1,0 +1,66 @@
+<link rel="stylesheet" href="/plugins/server/ipipd/template/cart/pc/default/goods.css?v=20261214-2" />
+<link rel="stylesheet" href="/plugins/server/ipipd/template/cart/pc/cra1/goods.css?v=20261214-1" />
+<script type="text/x-template" id="ipipd-native-panel">
+  <div class="ipipd-native">
+    <custom-goods :id="id" :self_defined_field.sync="self_defined_field" :is_show_custom.sync="is_show_custom" ref="fields"></custom-goods>
+    <div class="f-order" ref="bar" role="region" aria-label="订购信息">
+      <div class="time">
+        <label for="ipipd-cycle">{{lang.order_duration || '订购时长'}}</label>
+        <el-select id="ipipd-cycle" :value="cycle" class="duration-select" size="small" :disabled="!cycle">
+          <el-option v-if="cycle" :label="cycle" :value="cycle"></el-option>
+        </el-select>
+      </div>
+      <div class="num">
+        <label for="ipipd-qty">{{lang.order_quantity || '订购数量'}}</label>
+        <el-input-number id="ipipd-qty" size="small" v-model="orderData.qty" :min="1" :disabled="submitLoading"></el-input-number>
+      </div>
+      <div class="summary">
+        <el-popover placement="top" trigger="click" width="245">
+          <div v-for="item in details" :key="item.name">{{item.name}}：{{item.value}}</div>
+          <button type="button" class="link" slot="reference">当前配置</button>
+        </el-popover>
+        <el-divider direction="vertical"></el-divider>
+        <el-popover placement="top" trigger="click" width="210">
+          <template v-if="ready">
+            <div>单价：{{commonData.currency_prefix}}{{unitPrice}} × {{orderData.qty}}</div>
+            <div v-if="originalPrice > totalPrice">优惠：-{{commonData.currency_prefix}}{{(originalPrice-totalPrice) | filterMoney}}</div>
+            <div>合计：{{commonData.currency_prefix}}{{totalPrice | filterMoney}}</div>
+          </template>
+          <span v-else>{{dataLoading ? '正在报价' : '暂无报价'}}</span>
+          <button type="button" class="link" slot="reference">配置费用</button>
+        </el-popover>
+      </div>
+      <div class="bot-price">
+        <div class="new" aria-live="polite">
+          <span v-if="ready">{{commonData.currency_prefix}}{{totalPrice | filterMoney}}</span>
+          <span v-else>{{dataLoading ? '计算中' : '暂无报价'}}</span>
+        </div>
+        <div class="old">
+          <del v-if="ready && originalPrice > totalPrice">{{commonData.currency_prefix}}{{originalPrice | filterMoney}}</del>
+          <el-tag v-if="restoredPromo" size="mini" closable @close="removeDiscountCode">{{customfield.promo_code}}</el-tag>
+          <discount-code v-else-if="isShowPromo" scene="new" :product_id="id" :qty="orderData.qty"
+            :amount="unitPrice" :billing_cycle_time="orderData.duration"
+            :disabled="dataLoading || submitLoading || (!ready && !isUseDiscountCode)"
+            @loading-change="promoBusy = $event" @get-discount="getDiscount(arguments)" @remove-discount="removeDiscountCode"></discount-code>
+          <event-code v-if="isShowFull && orderData.duration" :product_id="id" :qty="orderData.qty"
+            :amount="unitPrice" :billing_cycle_time="orderData.duration" @change="eventChange"></event-code>
+        </div>
+      </div>
+      <div class="actions">
+        <el-button v-if="!editing" class="add-cart" type="primary" plain icon="el-icon-shopping-cart-2"
+          title="加入购物车" aria-label="加入购物车" :loading="submitLoading" :disabled="cannotSubmit" @click="addCart"></el-button>
+        <el-button type="primary" class="buy-btn" :disabled="cannotSubmit" :loading="submitLoading"
+          @click="editing ? changeCart() : buyNow()">{{editing ? '确认修改' : (lang.buy_now || '立即购买')}}</el-button>
+      </div>
+    </div>
+    <el-dialog :visible.sync="cartDialog" custom-class="cartDialog" width="min(400px, 92vw)" :show-close="false">
+      <span>已成功加入购物车</span>
+      <span slot="footer">
+        <el-button type="primary" @click="cartDialog = false">继续购物</el-button>
+        <el-button @click="goToCart">去购物车结算</el-button>
+      </span>
+    </el-dialog>
+  </div>
+</script>
+<script src="/plugins/server/ipipd/template/client/native-purchase.js?v=20261214-2"></script>
+{include file="$ipipd_order_template" /}

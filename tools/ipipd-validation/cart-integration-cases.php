@@ -131,6 +131,46 @@ $test('G05B: known insufficient stock rejects the whole multi-instance checkout 
         cartCleanupP();
     }
 });
+$test('G05B1: preview checks settle_qty, keeps unit price and cannot lower checkout quantity',function () {
+    $cart=cartFixtureP();
+    $mapping=\think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find();
+    try {
+        $module=new \server\ipipd\Ipipd();
+        $params=['product'=>['id'=>5],'custom'=>['days'=>30,'settle_qty'=>2],'qty'=>1,'scene'=>'cal_price'];
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>2]);
+        $before=countsCartP();
+        eqP($module->cartCalculatePrice($params)['data']['price'],'20.00');
+        foreach ([3,'3',0,'1.5',-1,[],null] as $qty) {
+            $params['custom']['settle_qty']=$qty;
+            eqP($module->cartCalculatePrice($params)['status'],400);
+        }
+        $params['custom']['settle_qty']=1;
+        $params['qty']=3;
+        foreach (['buy','cal_price'] as $scene) {
+            $params['scene']=$scene;
+            eqP($module->cartCalculatePrice($params)['status'],400);
+        }
+        $params['qty']=1;
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>0]);
+        eqP($module->cartCalculatePrice($params)['status'],400);
+        eqP(countsCartP(),$before);
+    } finally {
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
+        cartCleanupP();
+    }
+});
+$test('G05B2: selected CIDR must belong to this route and fit both stock counts',function () {
+    $validate=['server\\ipipd\\logic\\NetworkStock','validate'];
+    $network='192.0.2.0/24';
+    $options=[['variant_key'=>'a','tag'=>'NONE','available_count'=>999,'cidrs'=>[['cidr'=>$network,'available_count'=>2]]]];
+    $validate($options,'a','NONE',$network,2);
+    foreach ([['a','NONE',$network,3],['b','NONE',$network,1],['a','NONE','198.51.100.0/24',1]] as $args) {
+        try { $validate($options,...$args); } catch (\DomainException $e) { continue; }
+        throw new RuntimeException('Unexpected CIDR acceptance');
+    }
+    $options[0]['available_count']=1;
+    rejectP(function () use ($validate,$options,$network) { $validate($options,'a','NONE',$network,2); });
+});
 $test('G05C: route inventory 999 permits 999 independent host snapshots',function () {
     $cart=cartFixtureP();
     $server=\think\facade\Db::name('server')->where('id',5)->find();
@@ -139,6 +179,9 @@ $test('G05C: route inventory 999 permits 999 independent host snapshots',functio
         \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0,'qty'=>100]);
         \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>999]);
         \think\facade\Db::name('server')->where('id',5)->update(['status'=>0]);
+        $before=countsCartP();
+        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>1000]))['status'],400);
+        eqP(countsCartP(),$before);
         eqP($cart->createCart(array_merge(cartInputP(),['qty'=>999]))['status'],200);
         $r=$cart->settle([0]); eqP($r['status'],200,'settle '.($r['msg'] ?? ''));
         eqP($r['data']['amount'],'19980.00'); eqP(count($r['data']['host_ids']),999);
@@ -183,6 +226,43 @@ $test('G05D: paid dispatch handles ten hosts immediately and leaves the rest to 
         \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['available_count'=>$mapping['available_count']]);
         cartCleanupP();
     }
+});
+$test('G05E: a 20-unit order keeps 19 deliveries on late rejection and retries only the last host',function () use ($vault,$clock) {
+    $cart=cartFixtureP();
+    $gateway=new class extends FakePurchaseGateway {
+        public $remaining=19;
+        public function create(array $s,$external) {
+            if (!$this->remaining) throw new \server\ipipd\lib\PurchaseRejectedException('UPSTREAM_REJECTED');
+            --$this->remaining;
+            return parent::create($s,$external);
+        }
+    };
+    $service=serviceP($gateway,$vault,$clock);
+    try {
+        \think\facade\Db::name('product')->where('id',5)->update(['stock_control'=>0]);
+        $before=countsCartP()['fake_upstream'];
+        eqP($cart->createCart(array_merge(cartInputP(),['qty'=>20]))['status'],200);
+        $r=$cart->settle([0]); eqP($r['status'],200);
+        $order=$r['data']['order_id']; $hosts=$r['data']['host_ids'];
+        eqP(count($hosts),20);
+        eqP(countsCartP()['fake_upstream'],$before);
+        \think\facade\Db::name('order')->where('id',$order)->update(['status'=>'Paid','amount_unpaid'=>'0.00']);
+        eqP($service->paid($order),20);
+        $last=array_pop($hosts);
+        foreach ($hosts as $id) {
+            $service->step($id); pollsP($service,$clock,$id); eqP(stateP($id),'delivered');
+        }
+        $service->step($last); eqP(stateP($last),'failed_confirmed');
+        $service->paid($order);
+        \server\ipipd\logic\PurchaseRuntime::dispatchPaid($order,$service);
+        eqP(countsCartP()['fake_upstream'],$before+19);
+        eqP(stateP($last),'failed_confirmed');
+        $gateway->remaining=1;
+        $service->retryFailed($last); $service->step($last); pollsP($service,$clock,$last);
+        eqP(stateP($last),'delivered');
+        foreach ($hosts as $id) eqP(stateP($id),'delivered');
+        eqP(countsCartP()['fake_upstream'],$before+20);
+    } finally { cartCleanupP(); }
 });
 $test('G06: repeated add merges to quantity 2 and fulfills two independent upstream purchases',function () use ($service,$clock) {
     $cart=cartFixtureP();
@@ -300,6 +380,7 @@ $test('G14A: product-level promotion is accepted when net payment covers upstrea
                 'product_id'=>$base['product_id'],'type'=>'addon_promo_code','rel_id'=>1,'amount'=>'-5.00',
                 'description'=>'fixture promotion','create_time'=>time(),
             ]);
+            \think\facade\Db::name('host')->where('id',$base['host_id'])->update(['first_payment_amount'=>'15.00']);
             \think\facade\Db::name('order')->where('id',$order['id'])->update(['amount'=>'15.00','amount_unpaid'=>'15.00']);
         };
         eqP($cart->createCart(cartInputP())['status'],200);
@@ -401,9 +482,59 @@ $test('G17: grouped recommendation uses its own 200 percent price at cart and sn
         $h=$r['data']['host_ids'][0];
         $snapshot=json_decode(\think\facade\Db::name('module_ipipd_snapshot')->where('host_id',$h)->value('payload'),true);
         eqP($snapshot['unit_price'],'24.00'); eqP($snapshot['upstream_cost'],'8.00'); eqP($snapshot['variant_key'],$recommended);
+        // The real page supplies a short-lived catalogue. Keep this fixture
+        // offline while exercising both native order paths with the same data.
+        $container=\think\Container::getInstance();
+        $previous=$container->exists('cache') ? $container->make('cache') : null;
+        $net='192.0.2.0/24';
+        $cache=new class {
+            public $data=[];
+            public function get($key) {
+                // Simulate the upstream failure cache. No outbound stock calls,
+                // and the last verified route count must survive each quote.
+                if (strpos($key,'ipipd_stock_v1_')===0) return ['ok'=>false];
+                return $this->data[$key] ?? null;
+            }
+            public function set($key,$value,$ttl=null) { $this->data[$key]=$value; return true; }
+            public function delete($key) { unset($this->data[$key]); return true; }
+        };
+        $key=\server\ipipd\logic\NetworkStock::key(
+            \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->find(),
+            \think\facade\Db::name('product')->where('id',5)->find());
+        $cache->data[$key]=[['isp_type'=>2,'options'=>[['tag'=>'RECOMMENDED','variant_key'=>$recommended,
+            'available_count'=>10,'cidrs'=>[['cidr'=>$net,'available_count'=>2]]]]]];
+        $container->instance('cache',$cache);
+        try {
+            $input=['product_id'=>5,'qty'=>2,'customfield'=>[],'self_defined_field'=>[],
+                'config_options'=>['ipipd_variant_key'=>$recommended,'ipipd_isp_type'=>2,
+                    'ipipd_line_tag'=>'RECOMMENDED','ipipd_cidr'=>$net]];
+            $direct=new \app\common\model\ProductModel();
+            $before=countsCartP();
+            $tooMany=array_merge($input,['qty'=>3]);
+            eqP($cart->createCart($tooMany)['status'],400);
+            eqP($direct->settle($tooMany)['status'],400);
+            eqP(countsCartP(),$before);
+            $created=$cart->createCart($input);
+            eqP($created['status'],200,$created['msg'] ?? '');
+            foreach ([$cart->settle([0]),$direct->settle($input)] as $result) {
+                eqP($result['status'],200,$result['msg'] ?? '');
+                eqP($result['data']['amount'],'48.00');
+                $rows=\think\facade\Db::name('module_ipipd_snapshot')->where('order_id',$result['data']['order_id'])->column('payload');
+                eqP(count($rows),2);
+                foreach ($rows as $payload) {
+                    $row=json_decode($payload,true);
+                    eqP($row['variant_key'],$recommended); eqP($row['unit_price'],'24.00');
+                    eqP($row['resource']['ispType'],2); eqP($row['resource']['cidr'],$net);
+                }
+            }
+            eqP(countsCartP()['fake_upstream'],$before['fake_upstream']);
+        } finally {
+            if ($previous) $container->instance('cache',$previous);
+            else $container->delete('cache');
+        }
     } finally {
         \think\facade\Db::name('product')->where('id',5)->update(['price'=>$product['price'],'cycle'=>$product['cycle']]);
-        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['resource'=>$mapping['resource'],'prices'=>$mapping['prices']]);
+        \think\facade\Db::name('module_ipipd_product')->where('product_id',5)->update(['resource'=>$mapping['resource'],'prices'=>$mapping['prices'],'available_count'=>$mapping['available_count']]);
         cartCleanupP();
     }
 });

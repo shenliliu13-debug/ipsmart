@@ -16,6 +16,11 @@ class CartQuote
         $qty=$params['qty'] ?? null;
         $days=$params['custom']['days'] ?? null;
         $scene=$params['scene'] ?? 'buy';
+        // Previews request a unit price. Custom fields cannot lower checkout qty.
+        if ($scene==='cal_price' && ($qty===1 || $qty==='1') && is_array($params['custom'] ?? null)
+            && array_key_exists('settle_qty', $params['custom'])) {
+            $qty=$params['custom']['settle_qty'];
+        }
         $quantityValid=(is_int($qty)||is_string($qty)) &&
             preg_match('/^[1-9][0-9]{0,9}$/D',(string)$qty) &&
             (int)$qty<=2147483647;
@@ -56,6 +61,10 @@ class CartQuote
             $selectedResource=ProductGroup::resourceForVariant($mappingResource,$variant);
             $lineTag=$variant['tag'];
             $ispType=(int)$variant['ispType'];
+            if ((isset($custom['ipipd_line_tag']) && $custom['ipipd_line_tag']!==$lineTag)
+                || (isset($custom['ipipd_isp_type']) && !in_array($custom['ipipd_isp_type'],[$ispType,(string)$ispType],true))) {
+                throw new \DomainException('线路配置已变化，请重新选择');
+            }
             // Profit percentage is calculated from the selected route's own
             // cost. ProductPricing still validates the native product cycle.
             $price=ProductGroup::salePriceForVariant($mappingResource,$variantKey,$price);
@@ -91,6 +100,9 @@ class CartQuote
         if ($availableCount!==null && $availableCount<$quantity) {
             throw new \DomainException('库存不足，当前线路仅剩 '.max(0,$availableCount).' 个');
         }
+        if ($cidr!=='') {
+            NetworkStock::check($mapping, $product, $selectedResource, $variantKey, $lineTag, $cidr, $quantity);
+        }
         $selected=['tag'=>$lineTag,'line_id'=>'','cidr'=>$cidr];
         // Deliberately omit discount: returning a zero-valued module discount
         // tells IDCsmart that client-level discounts were already calculated.
@@ -100,4 +112,5 @@ class CartQuote
             'ipipd_variant_key'=>$variantKey,'ipipd_isp_type'=>$ispType,'ipipd_line_tag'=>$selected['tag'],
             'ipipd_line_id'=>$selected['line_id'],'ipipd_cidr'=>$selected['cidr']];
     }
+
 }

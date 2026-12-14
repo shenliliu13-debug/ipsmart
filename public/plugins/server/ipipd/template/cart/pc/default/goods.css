@@ -1,0 +1,38 @@
+/* Default IPD cart template. Keep layout rules inside the module. */
+#ipipd-layout #ipipd-order { max-width:none; min-width:0; }
+#ipipd-layout #ipipd-order fieldset { min-width:0; }
+#ipipd-layout #ipipd-order-options-status:not(:empty) { color:#a1460b; }
+#ipipd-layout .f-order {
+  position:fixed; bottom:0; left:var(--ipd-left,0); right:var(--ipd-right,0); z-index:10;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:10px 16px; padding:14px 24px; padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  min-height:76px; background:#fff; box-sizing:border-box; color:#303133;
+  font-size:14px; line-height:1.4; box-shadow:0 -3px 12px rgba(0,0,0,.08);
+}
+#ipipd-layout .f-order :is(.time,.num,.summary,.old,.actions) { display:flex; align-items:center; gap:8px; }
+#ipipd-layout .f-order .duration-select { width:108px; }
+#ipipd-layout .f-order .el-input-number { width:126px; }
+#ipipd-layout .f-order .link { font:inherit; color:inherit; cursor:pointer; background:none; padding:0; border:0; border-bottom:1px solid; }
+#ipipd-layout .f-order .new { font-size:20px; color:var(--color-price-text,#e34d59); font-weight:600; font-variant-numeric:tabular-nums; }
+#ipipd-layout .f-order .old { flex-wrap:wrap; color:#777; font-size:12px; }
+#ipipd-layout .f-order .discount-text { font-size:12px; line-height:1.45; padding:0 4px; }
+#ipipd-layout .f-order .el-button { margin:0; padding:0 16px; height:36px; font-size:14px; }
+#ipipd-layout .f-order .add-cart { font-size:21px; width:42px; padding:0; }
+@media (max-width:1200px) {
+  #ipipd-layout .f-order { padding-inline:16px; gap:8px; font-size:13px; }
+  #ipipd-layout .f-order .el-divider { margin:0 3px; }
+  #ipipd-layout .f-order .duration-select { width:94px; }
+  #ipipd-layout .f-order .el-input-number { width:112px; }
+}
+@media (max-width:1010px) {
+  #ipipd-layout .f-order { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; padding-bottom:calc(12px + env(safe-area-inset-bottom,0px)); }
+  #ipipd-layout .f-order .summary { grid-column:1/-1; justify-content:center; }
+  #ipipd-layout .f-order :is(.num,.actions) { justify-content:flex-end; }
+  #ipipd-layout .f-order .old { gap:4px; }
+}
+@media (max-width:420px) {
+  #ipipd-layout .f-order :is(.time,.num) { display:grid; gap:4px; justify-content:stretch; }
+  #ipipd-layout .f-order :is(.duration-select,.el-input-number) { width:100%; min-width:0; }
+  #ipipd-layout .f-order .num .el-input__inner { padding:0 32px; }
+  #ipipd-layout .f-order .buy-btn { padding:0 11px; }
+}

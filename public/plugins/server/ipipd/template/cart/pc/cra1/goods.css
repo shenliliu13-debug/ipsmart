@@ -1,0 +1,49 @@
+/* CRA1 supplies the member shell and cart surface. Keep only the native
+   purchase bar alignment rules that must override the shared default bar. */
+html[data-cra1-native-cart] #ipipd-layout {
+  --ipd-cra1-surface: var(--cui-surface, #fff);
+  --ipd-cra1-line: var(--cui-line, #d8dedf);
+  --ipd-cra1-ink: var(--cui-ink, #262a2d);
+  --ipd-cra1-muted: var(--cui-muted, #58666c);
+  width: 100%;
+  min-width: 0;
+}
+html[data-cra1-native-cart] #ipipd-layout #ipipd-order {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+html[data-cra1-native-cart] #ipipd-layout #ipipd-order fieldset {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+html[data-cra1-native-cart] #ipipd-layout .f-order {
+  color: var(--ipd-cra1-ink);
+  background: var(--ipd-cra1-surface);
+  border-top: 1px solid var(--ipd-cra1-line);
+  box-shadow: 0 -4px 16px rgb(22 27 29 / 10%);
+}
+html[data-cra1-native-cart] #ipipd-layout .f-order .new {
+  color: var(--cui-price, #d84a4a);
+}
+html[data-cra1-native-cart] #ipipd-layout .f-order .old {
+  color: var(--ipd-cra1-muted);
+}
+html[data-cra1-native-cart] #ipipd-layout .f-order .el-button--primary {
+  border-color: var(--cui-active, #2f6fed);
+  background: var(--cui-active, #2f6fed);
+}
+html[data-cra1-native-cart] #ipipd-layout .f-order .el-button--primary.is-plain {
+  color: var(--cui-active, #2f6fed);
+  background: var(--ipd-cra1-surface);
+}
+@media (max-width: 767px) {
+  html[data-cra1-native-cart] #ipipd-layout .f-order {
+    left: 0;
+    right: 0;
+    padding-inline: 12px;
+    border-radius: 12px 12px 0 0;
+  }
+}

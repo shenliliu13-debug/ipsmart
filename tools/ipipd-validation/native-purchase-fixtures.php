@@ -20,7 +20,11 @@ function configuration($key) {
     return $GLOBALS['ipipd_native_config'][$key] ?? 0;
 }
 function client_notice($params) { return (new ClientModel())->clientNotice($params); }
-function request() { return new class { public function ip() { return '127.0.0.1'; } public function remotePort() { return 0; } }; }
+function request() { return new class { public $client_name='Local fixture'; public function ip() { return '127.0.0.1'; } public function remotePort() { return 0; } }; }
+// ProductModel::settle uses the common namespace for the direct-purchase path.
+function check_certification($clientId) { return $clientId===7; }
+function generate_host_name($id) { return 'fixture-'.bin2hex(random_bytes(6)); }
+function active_log($message,$type,$id) {}
 function get_client_id() { return 7; }
 function get_admin_id() { return 0; }
 function update_credit($params) {

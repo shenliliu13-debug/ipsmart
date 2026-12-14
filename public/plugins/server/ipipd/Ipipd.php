@@ -7,7 +7,7 @@ use server\ipipd\logic\Schema;
 class Ipipd
 {
     private static $nativeRetryHosts=[];
-    public function metaData() { return ['display_name'=>'IPD','version'=>'0.3.57']; }
+    public function metaData() { return ['display_name'=>'IPD','version'=>'0.3.58']; }
     public function afterCreateFirstServer() {
         Schema::install();
         \server\ipipd\logic\PurchaseSchema::install();
@@ -269,6 +269,6 @@ class Ipipd
     {
         $productId=(int)($params['product']['id'] ?? 0);
         \server\ipipd\logic\StockSync::refreshProduct($productId);
-        return ['template'=>'template/client/order.html','vars'=>['ipipd_product_id'=>$productId]];
+        return \server\ipipd\logic\NativePurchase::view($productId);
     }
 }
