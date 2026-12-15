@@ -17,6 +17,15 @@ async function waitForQuote(page) {
   });
 }
 
+async function checkRail(page, width) {
+  const form = await page.locator('#ipipd-order').boundingBox();
+  const rail = await page.locator('#ipipd-layout .f-order').boundingBox();
+  assert.ok(rail.x >= form.x + form.width && rail.y < form.y + form.height, JSON.stringify({form, rail}));
+  assert.ok(rail.x + rail.width <= width + 1);
+  assert.equal(await page.locator('.cra1-module-fees').isVisible(), true);
+  assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+}
+
 async function main() {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
@@ -59,7 +68,8 @@ async function main() {
     assert.equal(desktop.nativePanels, 1);
     assert.equal(desktop.bars, 1);
     assert.equal(desktop.legacyPurchase, 0);
-    assert.equal(desktop.position, 'fixed');
+    assert.equal(desktop.position, 'sticky');
+    await checkRail(page, 1200);
     assert.match(desktop.duration, /30\s*天/);
     assert.match(desktop.total, /￥\s*10\.00/);
     assert.ok(desktop.orderWidth <= desktop.contentWidth + 1, `${desktop.orderWidth} > ${desktop.contentWidth}`);
@@ -72,10 +82,28 @@ async function main() {
       /￥\s*20\.00/.test(document.querySelector('#ipipd-layout .bot-price .new')?.textContent || ''));
     assert.equal(await page.locator('#ipipd-layout .add-cart').isEnabled(), true);
     assert.equal(await page.locator('#ipipd-layout .buy-btn').isEnabled(), true);
+    await page.evaluate(() => document.activeElement.blur());
     if (screenshotDir) {
       await page.screenshot({path: `${screenshotDir}/cra1-native-desktop.png`, fullPage: false});
     }
-    console.log('PASS CRA1 desktop native purchase area, one purchase surface, quantity quote');
+    await page.setViewportSize({width: 923, height: 844});
+    await checkRail(page, 923);
+    const fees = await page.locator('.cra1-module-fees').innerText();
+    assert.match(fees, /10\.00\s*×\s*2/);
+    assert.match(fees, /20\.00/);
+    if (screenshotDir) await page.screenshot({path: `${screenshotDir}/cra1-native-923.png`});
+    console.log('PASS CRA1 desktop 1200px and 923px right-hand calculator and live fees');
+
+    await page.setViewportSize({width: 390, height: 844});
+    await page.locator('.cra1-module-fees').waitFor({state: 'detached'});
+    await page.locator('.f-order .link').last().click();
+    await page.locator('.free-content:visible').getByText(/10\.00\s*×\s*2/).waitFor();
+    await page.locator('.f-order .link').last().click();
+    await page.setViewportSize({width: 923, height: 844});
+    await page.locator('.cra1-module-fees').waitFor();
+    await checkRail(page, 923);
+    assert.equal(await quantity.inputValue(), '2');
+    console.log('PASS CRA1 resizing preserves quantity and switches between inline fees and popover');
 
     await page.locator('#ipipd-layout .add-cart').click();
     await page.locator('.cartDialog').waitFor();
@@ -117,9 +145,10 @@ async function main() {
     assert.equal(mobile.nativePanels, 1);
     assert.equal(mobile.bars, 1);
     assert.equal(mobile.legacyPurchase, 0);
-    assert.equal(mobile.position, 'fixed');
+    assert.equal(mobile.position, 'sticky');
+    assert.equal(await page.locator('.cra1-module-fees').count(), 0);
     assert.ok(mobile.bodyWidth <= mobile.viewport, `${mobile.bodyWidth} > ${mobile.viewport}`);
-    assert.ok(Math.abs(mobile.barBottom - mobile.viewportHeight) < 3, `${mobile.barBottom} vs ${mobile.viewportHeight}`);
+    assert.ok(mobile.barBottom > 0 && mobile.barBottom <= mobile.viewportHeight + 1, `${mobile.barBottom} vs ${mobile.viewportHeight}`);
     assert.ok(mobile.orderRight <= mobile.viewport + 1, `${mobile.orderRight} > ${mobile.viewport}`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await page.waitForFunction(() => {

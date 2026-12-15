@@ -25,10 +25,7 @@
       return JSON.stringify([Number(item.qty), c.ipipd_variant_key || '', String(c.ipipd_isp_type),
         c.ipipd_line_tag || '', c.ipipd_cidr || '']);
     }
-    var layout = document.createElement('div');
-    layout.id = 'ipipd-layout';
-    var vm = new Vue({
-      template: panel.textContent.trim(),
+    var options = {
       components: {customGoods:customGoods, discountCode:discountCode, eventCode:eventCode},
       filters: {
         filterMoney: function (v) { return formatNuberFiexd(v); }
@@ -185,14 +182,35 @@
           }
         }
       }
-    }).$mount();
-    if (!vm.$el || !vm.$el.querySelector || !vm.$refs.bar) return null;
+    };
+    // Themes can enhance the standard cart DOM before Vue compiles it.
+    // Keep the working order form outside Vue until the new panel is ready.
+    var holder = document.createElement('template');
+    holder.innerHTML = panel.textContent.trim();
+    var target = holder.content.firstElementChild;
+    root.parentNode.insertBefore(target, root);
+    var vm;
+    try {
+      vm = new Vue(options).$mount(target);
+    } finally {
+      target.remove();
+    }
+    var layout = vm.$el;
+    if (!vm.$refs.bar || !vm.$refs.fields || !vm.$refs.options) {
+      vm.$destroy();
+      if (layout) layout.remove();
+      return null;
+    }
+    vm.$refs.options.appendChild(root);
     root.querySelector('.ipipd-order-purchase').remove();
-    root.parentNode.insertBefore(layout, root);
-    layout.appendChild(root);
-    layout.appendChild(vm.$el);
     var main = root.closest('main.el-main') || layout;
     function fit() {
+      if (getComputedStyle(vm.$refs.bar).position !== 'fixed') {
+        layout.style.removeProperty('--ipd-left');
+        layout.style.removeProperty('--ipd-right');
+        layout.style.removeProperty('padding-bottom');
+        return;
+      }
       var bounds = main.getBoundingClientRect();
       layout.style.setProperty('--ipd-left', Math.max(0, bounds.left) + 'px');
       layout.style.setProperty('--ipd-right', Math.max(0, document.documentElement.clientWidth - bounds.right) + 'px');
@@ -204,10 +222,9 @@
       observer.observe(main);
       observer.observe(vm.$refs.bar);
       vm.$once('hook:beforeDestroy', function () { observer.disconnect(); });
-    } else {
-      window.addEventListener('resize', fit);
-      vm.$once('hook:beforeDestroy', function () { window.removeEventListener('resize', fit); });
     }
+    window.addEventListener('resize', fit);
+    vm.$once('hook:beforeDestroy', function () { window.removeEventListener('resize', fit); });
     return vm;
   };
 }());

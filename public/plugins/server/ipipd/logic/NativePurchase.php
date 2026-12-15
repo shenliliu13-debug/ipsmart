@@ -29,13 +29,9 @@ final class NativePurchase
             $path = $view['template'] ?? '';
             if (!is_string($path) || !preg_match('~^template/cart/(pc|mobile)/[A-Za-z0-9_-]+/goods\.html$~D', $path)
                 || !is_readable(dirname(__DIR__).'/'.$path)) return $fallback;
-            // An untested third-party shell can opt in by shipping its own IPD template.
-            if (substr($path, -strlen('/default/goods.html')) === '/default/goods.html') {
-                $suffix = strpos($path, 'template/cart/mobile/') === 0 ? '_mobile' : '';
-                if ((configuration('cart_theme'.$suffix) ?: 'default') !== 'default'
-                    || (configuration('clientarea_theme'.$suffix) ?: 'default') !== 'default'
-                    || !is_readable($vars['ipipd_default_cart_template'])) return $fallback;
-            }
+            // Theme selection and fallback to the standard cart belong to IDCsmart.
+            if ($path === 'template/cart/mobile/default/goods.html'
+                && !is_readable($vars['ipipd_default_cart_template'])) return $fallback;
             $view['vars'] = $vars;
             return $view;
         } catch (\Throwable $e) {

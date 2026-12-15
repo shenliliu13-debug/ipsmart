@@ -43,11 +43,17 @@ async function main() {
     assert.equal(await page.locator('.order-right').count(),0);
     assert.equal(await page.locator('script[src*="/idcsmart_common/"],link[href*="/idcsmart_common/"]').count(),0);
     assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.f-order')).position),'fixed');
+    const screenshots = process.env.IPIPD_DEFAULT_SCREENSHOT_DIR;
+    if (screenshots) await page.screenshot({path: `${screenshots}/ipd-default-desktop.png`});
     await page.locator('.f-order .link').first().click();
     await page.getByText('线路：精品',{exact:true}).waitFor();
     await page.locator('.f-order .link').first().click();
     await page.click('.f-order .el-input-number__increase');
     await total('240.00');
+    const fees = page.locator('.f-order .link').last();
+    await fees.click();
+    await page.locator('.free-content:visible').getByText(/120\.00\s*×\s*2/).waitFor();
+    await fees.click();
     await page.click('.f-order .el-input-number__decrease');
     await total('120.00');
     delay = true;
@@ -112,6 +118,7 @@ async function main() {
       return document.documentElement.scrollWidth <= innerWidth && Math.abs(bar.bottom-innerHeight) < 2 &&
         document.querySelector('#ipipd-order-cidr').getBoundingClientRect().bottom <= bar.top;
     });
+    if (screenshots) await page.screenshot({path: `${screenshots}/ipd-default-mobile.png`});
     fallback = true;
     await page.reload();
     await page.waitForSelector('#ipipd-order-add:enabled');

@@ -31,14 +31,14 @@ expectTemplate('Any valid product uses the native template',42,'template/cart/pc
 $mobile = true;
 expectTemplate('Default mobile checkout',30,'template/cart/mobile/default/goods.html');
 $themes['cart_theme_mobile'] = 'missing_ipd_fixture';
-expectTemplate('Unsupported mobile theme',30,$legacy);
+expectTemplate('Other mobile theme uses default',30,'template/cart/mobile/default/goods.html');
 $themes['cart_theme_mobile'] = 'cra1';
-expectTemplate('CRA1 mobile checkout',30,'template/cart/mobile/cra1/goods.html');
+expectTemplate('CRA1 mobile checkout',30,'template/cart/mobile/default/goods.html');
 $mobile = false;
 $themes['cart_theme'] = 'cra1';
-expectTemplate('CRA1 PC checkout',31,'template/cart/pc/cra1/goods.html');
+expectTemplate('CRA1 PC checkout',31,'template/cart/pc/default/goods.html');
 $themes['cart_theme'] = 'missing_ipd_fixture';
-expectTemplate('Unsupported PC theme',31,$legacy);
+expectTemplate('Other PC theme uses default',31,'template/cart/pc/default/goods.html');
 $themes['cart_theme'] = 'default';
 $admin = true;
 expectTemplate('Admin order iframe',31,$legacy);
