@@ -91,6 +91,7 @@
 - `sandbox-readonly.php`：显式真实联网；仅允许 IPIPD 沙箱的账户、标签、业务类型和库存 GET。通过临时进程环境变量 `IPIPD_SANDBOX_APP_ID` / `IPIPD_SANDBOX_APP_SECRET` 提供凭据，运行后清除，不写入源文件。输出不含原始响应、签名、账户资料或密钥。
 - `mysql-integration.php`：真实 MySQL 5.7、当前工作区 ThinkPHP ORM 与原生商品模型，14 项检查；HTTP、配置、缓存、审计和外围插件 hook 是替身。没有启动完整 IDCsmart 网站，也没有加载 app/common.php 或站点配置。
 - `purchase-tests.php` / `purchase-integration-cases.php` / `cart-integration-cases.php`：采购、交付、续费及原生购物车回归现为 163 项真实 MySQL 检查；覆盖失败回滚、总额校验、付款前拦截、异常恢复和连接凭据重置，含双进程非幂等模拟上游，不联网。`native-purchase-fixtures.php` 与 `native-cart-fixtures.php` 只替换鉴权上下文、配置、Cookie、外发、外围钩子等依赖。F21/F22 运行真实付款方法，F22 接真实 ThinkPHP Event，F24–F26 接真实队列，G 系列执行真实 CartModel/ModuleLogic/OrderTmpModel；不执行支付网关或扣款。仍需 `IPIPD_LOCAL_MYSQL_TEST=1` 与独立 33571 实例；随机测试库保留，临时加密密钥和门禁退出时清除。
+- `plugin-version-sync-tests.php`：使用独立 MySQL 5.7 库验证模块升级后两个 `plugin` 登记同步、历史登记修复、事务回滚、目录恢复、同版本安装、缺失登记保护和无关插件不变；不联网、不采购。需显式设置 `IPIPD_LOCAL_MYSQL_TEST=1`。
 - `client-ui-tests.js`：Node 内置 VM/模拟 DOM 执行实际客户 JS，10 项测试，覆盖地区/IP 类型展示、线路和网段卡片、报价、加入购物车、失败保护及连接凭据重置确认；无网络、无浏览器存储、无第三方依赖。运行 `node tools/ipipd-validation/client-ui-tests.js`。
 - `ui-preview-server.js`：只绑定回环地址的本地模拟 UI，`/` 是导入页，`/delivery` 是交付页，`/order` 是周期选择页。仅白名单模块资源和模拟 API，不启动 IDCsmart、不接真实上游。测试结束关闭进程。
 

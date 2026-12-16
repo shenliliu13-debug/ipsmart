@@ -209,6 +209,7 @@ class UpdateService
             }
             self::invalidateCaches($root);
             self::pruneBackups($runtime,self::BACKUP_KEEP);
+            PluginVersionSync::sync($package['version']);
             return [
                 'version'=>$package['version'],
                 'previous'=>$package['current'],
@@ -253,6 +254,7 @@ class UpdateService
                 if ($name==='public/plugins/addon/ipipd_manager/IpipdManager.php') $managerCode=$za->getFromIndex($i);
             }
             foreach(['public/plugins/server/ipipd/Ipipd.php','public/plugins/server/ipipd/route.php',
+                'public/plugins/server/ipipd/logic/PluginVersionSync.php',
                 'public/plugins/addon/ipipd_manager/IpipdManager.php','public/plugins/addon/ipipd_manager/template/admin/index.html'] as $required){
                 if (!isset($seen[$required])) throw new \DomainException('安装包结构不完整，缺少 '.$required);
             }

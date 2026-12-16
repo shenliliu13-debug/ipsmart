@@ -5,6 +5,13 @@ namespace server\ipipd {
     }
 }
 
+namespace server\ipipd\logic {
+    class PluginVersionSync {
+        public static $calls=[];
+        public static function sync($version) { self::$calls[]=$version; }
+    }
+}
+
 namespace {
     if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
     $sourceRoot=dirname(__DIR__,2);
@@ -43,6 +50,7 @@ namespace {
         return [
             'public/plugins/server/ipipd/Ipipd.php'=>$serverPhp($version,$serverSuffix),
             'public/plugins/server/ipipd/route.php'=>"<?php\n// route\n",
+            'public/plugins/server/ipipd/logic/PluginVersionSync.php'=>"<?php\nnamespace server\\ipipd\\logic;class PluginVersionSync{}\n",
             'public/plugins/server/ipipd/marker.txt'=>'server-'.$version,
             'public/plugins/addon/ipipd_manager/IpipdManager.php'=>$managerPhp($version,$managerSuffix),
             'public/plugins/addon/ipipd_manager/template/admin/index.html'=>'<div>manager</div>',
@@ -83,6 +91,7 @@ namespace {
             $server=file_get_contents($workspace.'/public/plugins/server/ipipd/marker.txt');
             $manager=file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt');
             if($server!=='server-0.3.55'||$manager!=='manager-0.3.55')throw new \RuntimeException('module files were not replaced');
+            if(\server\ipipd\logic\PluginVersionSync::$calls!==['0.3.55'])throw new \RuntimeException('database version sync was not requested');
             if(file_get_contents($workspace.'/public/site-data.txt')!=='must-stay')throw new \RuntimeException('site data changed');
             $backupPath=$workspace.DIRECTORY_SEPARATOR.ltrim(str_replace('/',DIRECTORY_SEPARATOR,$result['backup']),'\\/').DIRECTORY_SEPARATOR.'ipipd'.DIRECTORY_SEPARATOR.'marker.txt';
             if(!is_file($backupPath))throw new \RuntimeException('backup missing: '.$backupPath);
@@ -120,6 +129,10 @@ namespace {
             $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('noversion.zip',$entries),'noversion.zip');},'无法读取安装包版本');
             if(file_get_contents($workspace.'/public/plugins/server/ipipd/marker.txt')!=='server-0.3.55')throw new \RuntimeException('server files changed');
             if(file_get_contents($workspace.'/public/plugins/addon/ipipd_manager/marker.txt')!=='manager-0.3.55')throw new \RuntimeException('manager files changed');
+        });
+        $test('M10: package without the database version synchronizer is rejected',function() use($base,$zip,$expectFailure){
+            $entries=$base();unset($entries['public/plugins/server/ipipd/logic/PluginVersionSync.php']);
+            $expectFailure(function()use($zip,$entries){UpdateService::installUploadedPackage($zip('missing-sync.zip',$entries),'missing-sync.zip');},'结构不完整');
         });
     } finally {
         $remove($workspace.DIRECTORY_SEPARATOR);

@@ -23,8 +23,9 @@ class RenewalSchema
         $billIndex=Db::query("SHOW INDEX FROM `{$table}` WHERE Key_name = 'bill'");
         if ($billIndex && (int)($billIndex[0]['Non_unique'] ?? 1)===0) {
             // Native batch renewal can place several IPIPD hosts in one paid order.
-            Db::execute("ALTER TABLE `{$table}` DROP INDEX `bill`");
-            Db::execute("ALTER TABLE `{$table}` ADD KEY `bill` (`order_id`)");
+            // Keep the index replacement in one atomic ALTER so a failed
+            // migration cannot leave the table without its bill lookup key.
+            Db::execute("ALTER TABLE `{$table}` DROP INDEX `bill`, ADD KEY `bill` (`order_id`)");
         }
     }
 }
