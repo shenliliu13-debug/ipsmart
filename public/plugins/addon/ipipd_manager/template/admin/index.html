@@ -164,6 +164,16 @@
     versionBadge.setAttribute('data-version',version);
     versionBadge.classList.remove('is-error');
   }
+  function verifyVersion(expected,onSuccess,onFailure){
+    call('GET','version',undefined,15000).then(function(r){
+      if(r.status!==200||!r.data||!r.data.version)throw new Error(r.msg||'版本核验失败');
+      setVersion(r.data.version);
+      if(expected&&r.data.version!==expected)throw new Error('已安装版本 '+r.data.version+' 与升级包版本 '+expected+' 不一致');
+      onSuccess(r.data.version);
+    }).catch(function(e){
+      onFailure(e);
+    });
+  }
   call('GET','version').then(function(r){
     if(r.status!==200||!r.data||!r.data.version)throw new Error(r.msg||'版本读取失败');
     setVersion(r.data.version);
@@ -172,7 +182,27 @@
     versionBadge.classList.add('is-error');
   });
   check.addEventListener('click',function(){check.disabled=true;check.textContent='检查中…';check.setAttribute('aria-busy','true');status.textContent='正在检查 GitHub Release，最长等待 40 秒…';call('GET','update/check',undefined,40000).then(function(r){if(r.status!==200)throw new Error(r.msg||'检查失败');pending=r.data;status.textContent=pending.upgrade?'发现新版本 '+pending.version+'（当前 '+pending.current+'），可点击升级。':'当前已是最新版本 '+pending.current+'。';apply.disabled=!pending.upgrade;}).catch(function(e){pending=null;apply.disabled=true;status.textContent=e.message||'检查失败';}).finally(function(){check.disabled=false;check.textContent='检查更新';check.removeAttribute('aria-busy');});});
-  apply.addEventListener('click',function(){if(!pending||!pending.upgrade)return;if(!window.confirm('升级前会备份 IPIPD 两个插件目录；成功后仅保留最近 3 份备份。确认继续？'))return;apply.disabled=true;status.textContent='正在下载、校验、备份并升级…';call('POST','update/apply').then(function(r){if(r.status!==200)throw new Error(r.msg||'升级失败');status.textContent='升级完成：'+r.data.version+'。已保留最近 3 份备份，请刷新后台页面。';}).catch(function(e){status.textContent=e.message||'升级失败，当前版本未切换。';apply.disabled=false;});});
+  apply.addEventListener('click',function(){
+    if(!pending||!pending.upgrade)return;
+    if(!window.confirm('升级前会备份 IPIPD 两个插件目录；成功后仅保留最近 3 份备份。确认继续？'))return;
+    apply.disabled=true;
+    status.textContent='正在下载、校验、备份并升级…';
+    call('POST','update/apply').then(function(r){
+      if(r.status!==200)throw new Error(r.msg||'升级失败');
+      setVersion(r.data.version);
+      status.textContent='升级完成：v'+r.data.version+'。正在核对数据库版本…';
+      verifyVersion(r.data.version,function(version){
+        pending=null;
+        status.textContent='升级完成：v'+version+'，数据库版本已同步。已保留最近 3 份备份。';
+      },function(e){
+        apply.disabled=false;
+        status.textContent='升级完成，但数据库版本核验失败：'+(e.message||'请重新打开模块后台核对');
+      });
+    }).catch(function(e){
+      status.textContent=e.message||'升级失败，当前版本未切换。';
+      apply.disabled=false;
+    });
+  });
   packageInput.addEventListener('change',function(){
     var file=packageInput.files&&packageInput.files[0];
     packageName.textContent=file?file.name:'尚未选择文件';
@@ -196,10 +226,18 @@
       .then(function(r){
         if(r.status!==200)throw new Error(r.msg||'安装失败');
         setVersion(r.data.version);
-        packageStatus.textContent='安装完成：v'+r.data.version+(r.data.same_version?'（同版本修复）':'')+'。已保留最近 3 份备份。';
-        packageStatus.classList.add('is-ready');
-        status.textContent='手动安装完成：v'+r.data.version+'，请刷新后台页面。';
-        packageButton.disabled=false;
+        packageStatus.textContent='安装完成：v'+r.data.version+(r.data.same_version?'（同版本修复）':'')+'。正在核对数据库版本…';
+        verifyVersion(r.data.version,function(version){
+          packageStatus.textContent='安装完成：v'+version+(r.data.same_version?'（同版本修复）':'')+'，数据库版本已同步。已保留最近 3 份备份。';
+          packageStatus.classList.add('is-ready');
+          status.textContent='手动安装完成：v'+version+'，数据库版本已同步。';
+          packageButton.disabled=false;
+        },function(e){
+          packageStatus.textContent='安装完成，但数据库版本核验失败：'+(e.message||'请重新打开模块后台核对');
+          packageStatus.classList.add('is-error');
+          status.textContent='数据库版本尚未确认，请重新打开模块后台核对。';
+          packageButton.disabled=false;
+        });
       })
       .catch(function(e){packageStatus.textContent=e.message||'安装失败，当前版本未切换。';packageStatus.classList.add('is-error');packageButton.disabled=false;});
   });

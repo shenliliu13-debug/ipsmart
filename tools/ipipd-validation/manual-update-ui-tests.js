@@ -62,4 +62,12 @@ test('U07 public GitHub releases update without an administrator token',()=>{
   assert.match(updater,/in_array\(\$anonymous\['code'\],\[401,403,404,429\],true\)/);
   assert.match(updater,/self::requestOnce\(\$url,\$accept,\$token\)/);
 });
+test('U08 completed installs verify that the database version was synchronized',()=>{
+  assert.match(html,/function verifyVersion\(expected,onSuccess,onFailure\)/);
+  assert.match(html,/call\('GET','version',undefined,15000\)/);
+  assert.match(html,/正在核对数据库版本/);
+  assert.match(html,/数据库版本已同步/);
+  assert.match(html,/数据库版本核验失败/);
+  assert.match(controller,/function check\(\).*PluginVersionSync::repairOnce\(\).*UpdateService::check\(\)/s);
+});
 console.log('MANUAL UPDATE UI RESULT passed='+passed+' failed=0');
