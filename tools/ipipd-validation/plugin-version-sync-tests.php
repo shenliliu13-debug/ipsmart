@@ -120,7 +120,7 @@ Db::name('plugin')->insertAll([
     ['id'=>3,'name'=>'UnrelatedPlugin','module'=>'server','version'=>'9.9.9','title'=>'Unrelated'],
 ]);
 
-$version='0.3.61';
+$version='0.3.62';
 vTree($workspace,$version);
 $versionOf=function ($name) use ($pdo,$dbName) {
     $stmt=$pdo->prepare('SELECT version FROM `'.$dbName.'`.fixture_plugin WHERE name=?');
@@ -235,7 +235,8 @@ try {
         vSame($versionOf('IpipdManager'),'0.1.0');
     });
 
-    $test('V08: legacy unique renewal bill index migrates before version registration',function () use ($pdo,$version,$versionOf) {
+    $test('V08: v0.3.61 updater repairs stale 0.3.1 registrations and legacy index during v0.3.62 install',function () use ($pdo,$version,$setVersion,$versionOf) {
+        $setVersion('Ipipd','0.3.1'); $setVersion('IpipdManager','0.3.1');
         $pdo->exec('ALTER TABLE fixture_module_ipipd_renewal DROP INDEX bill, ADD UNIQUE KEY bill (order_id)');
         PluginVersionSync::sync($version);
         $index=$pdo->query("SHOW INDEX FROM fixture_module_ipipd_renewal WHERE Key_name='bill'")->fetchAll(PDO::FETCH_ASSOC);

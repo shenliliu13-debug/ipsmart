@@ -49,8 +49,9 @@ class PluginVersionSync
 
     /**
      * One-time recovery for installations upgraded by the old updater. The
-     * admin-only version endpoint calls this. A healthy installation only
-     * performs read-only checks, so customer product requests never write.
+     * admin-only version and update-check endpoints call this. A healthy
+     * installation only performs read-only checks, so customer product
+     * requests never write.
      */
     public static function repairOnce()
     {

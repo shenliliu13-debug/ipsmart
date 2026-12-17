@@ -23,7 +23,10 @@ class UpdateController
     public function tokenStatus() { return $this->respond(function(){return UpdateTokenStore::status();}); }
     public function saveToken() { return $this->respond(function(){return UpdateTokenStore::save(request()->param('token',''));}); }
     public function clearToken() { return $this->respond(function(){return UpdateTokenStore::clear();}); }
-    public function check() { return $this->respond(function(){return UpdateService::check();}); }
+    public function check() { return $this->respond(function(){
+        PluginVersionSync::repairOnce();
+        return UpdateService::check();
+    }); }
     public function apply() { return $this->respond(function(){return UpdateService::apply();}); }
     public function upload()
     {
